@@ -4,6 +4,7 @@ import {
 } from "../../../packages/contracts/src/admin.ts";
 import { boundedText, hasIntegrity, maxLessonBytes, record, sameIntegrity, timestamp, uuid } from "../../../packages/contracts/src/device.ts";
 import { blobSha256, signedLessonDownload, signedStageUpload, verifiedHtmlResponse } from "../../../packages/contracts/src/storage-transfer.ts";
+import { forgetUpload, pendingUpload, rememberUpload, type Upload } from "./upload-recovery.ts";
 
 declare const __SUPABASE_ORIGIN__: string | null;
 declare const __ADMIN_PUBLISHABLE_KEY__: string | null;
@@ -30,7 +31,7 @@ export class AdminError extends Error {
   }
 }
 
-type Session = { token: string; expiresAt: number; controller: AbortController };
+type Session = { token: string; userId: string; expiresAt: number; controller: AbortController };
 type Guard<T> = (value: unknown) => value is T;
 const jwt = /^[\w-]+\.[\w-]+\.[\w-]+$/;
 
@@ -75,10 +76,11 @@ export async function signIn(email: string, password: string): Promise<Session> 
   const value = await responseData(response);
   if (!record(value) || typeof value.access_token !== "string" || value.access_token.length > 8192 ||
       !jwt.test(value.access_token) || typeof value.expires_at !== "number" ||
-      !Number.isSafeInteger(value.expires_at) || value.expires_at <= Date.now() / 1000) {
+      !Number.isSafeInteger(value.expires_at) || value.expires_at <= Date.now() / 1000 ||
+      !record(value.user) || !uuid(value.user.id)) {
     throw new AdminError(503, "Serwer nie zwrócił prawidłowej sesji.");
   }
-  return { token: value.access_token, expiresAt: value.expires_at * 1000, controller: new AbortController() };
+  return { token: value.access_token, userId: value.user.id, expiresAt: value.expires_at * 1000, controller: new AbortController() };
 }
 
 export async function signOut(session: Session) {
@@ -91,8 +93,6 @@ export async function signOut(session: Session) {
     throw new AdminError(503, "Sesja w tym panelu została zamknięta. Serwer nie potwierdził wylogowania.");
   }
 }
-
-type Upload = { id: string; file: File; sha256: string };
 
 export function adminApi(session: Session) {
   const origin = __SUPABASE_ORIGIN__!;
@@ -109,6 +109,11 @@ export function adminApi(session: Session) {
   }
 
   return {
+    pendingUpload: (lessonId: string) => pendingUpload(origin, session.userId, lessonId),
+    discardUpload: (upload: Upload) => {
+      if (upload.ownerId !== session.userId || upload.backendOrigin !== origin) throw new AdminError(403);
+      forgetUpload(upload);
+    },
     subjects: async () => list(await request("subjects"), "subjects", isAdminSubject),
     createSubject: async (input: SubjectInput) => item(await request("subjects", "POST", input), "subject", isAdminSubject),
     saveSubject: async (id: string, input: Partial<Pick<SubjectInput, "namePl" | "sortOrder">> & { archived?: boolean }) =>
@@ -129,6 +134,9 @@ export function adminApi(session: Session) {
       { expectedUpdatedAt: lesson.updatedAt }), "lesson", isAdminLesson),
 
     async stageUpload(lessonId: string, file: File, stageChanged: (stage: "hashing" | "putting") => void): Promise<Upload> {
+      if (pendingUpload(origin, session.userId, lessonId)) {
+        throw new AdminError(409, "Najpierw wznów sprawdzanie poprzedniego pliku albo usuń jego zapis wznowienia.");
+      }
       if (file.name.length < 6 || file.name.length > 255 || !file.name.toLowerCase().endsWith(".html") ||
           file.name.includes("/") || file.name.includes("\\") || [...file.name].some(character => character.charCodeAt(0) < 32) ||
           (file.type && file.type !== "text/html")) {
@@ -146,21 +154,43 @@ export function adminApi(session: Session) {
       }
       const url = signedStageUpload(grant.uploadUrl, origin, grant.uploadId);
       if (!url) throw new AdminError(503, "Serwer zwrócił nieprawidłowy adres przesyłania pliku.");
+      const upload: Upload = { id: grant.uploadId, ownerId: session.userId, lessonId, backendOrigin: origin,
+        sha256, sizeBytes: file.size, savedAt: Date.now() };
+      try {
+        // Save before PUT: even a crash immediately after Storage accepts the bytes is recoverable.
+        rememberUpload(upload);
+      } catch {
+        throw new AdminError(503, "Nie można zapisać wznowienia w tej przeglądarce. Plik nie został przesłany.");
+      }
       stageChanged("putting");
       const response = await fetchSafely(url, limit(120_000), {
         method: "PUT", headers: { "Content-Type": "text/html" }, body: file,
       });
       void response.body?.cancel().catch(() => undefined);
       if (!response.ok) throw new AdminError(503, "Nie udało się przesłać pliku. Spróbuj ponownie.");
-      return { id: grant.uploadId, file, sha256 };
+      return upload;
     },
 
     async finalizeUpload(lessonId: string, upload: Upload) {
-      const version = item(await request(`lessons/${lessonId}/upload-finalize`, "POST", { uploadId: upload.id }), "version", isAdminVersion);
-      if (version.id !== upload.id || !sameIntegrity(version, { sha256: upload.sha256, sizeBytes: upload.file.size })) {
-        throw new AdminError(503, "Suma kontrolna zapisanej wersji jest niezgodna z plikiem.");
+      if (upload.ownerId !== session.userId || upload.lessonId !== lessonId || upload.backendOrigin !== origin) {
+        throw new AdminError(403);
       }
-      return version;
+      try {
+        const version = item(await request(`lessons/${lessonId}/upload-finalize`, "POST", { uploadId: upload.id }), "version", isAdminVersion);
+        if (version.id !== upload.id || !sameIntegrity(version, upload)) {
+          throw new AdminError(503, "Suma kontrolna zapisanej wersji jest niezgodna z plikiem.");
+        }
+        forgetUpload(upload);
+        return version;
+      } catch (error) {
+        if (error instanceof AdminError && [400, 404, 409, 413, 422].includes(error.status)) {
+          forgetUpload(upload);
+          throw new AdminError(error.status, error.status === 422 ? error.message + " Wybierz plik ponownie." :
+            "Nie można wznowić tego przesyłania. Zapis wygasł lub jest niedostępny. Wybierz plik ponownie.");
+        }
+        // Authentication loss and uncertain/transient failures retain the recovery record.
+        throw error;
+      }
     },
 
     async downloadVersion(lessonId: string, version: AdminVersion) {

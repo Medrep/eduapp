@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { type AdminLesson, type AdminSubject, type AdminVersion, type Family } from "../../../packages/contracts/src/admin.ts";
-import { AdminError, type AdminApi, type Upload } from "./admin-api.ts";
+import { type AdminApi, type Upload } from "./admin-api.ts";
 import { type RunAdminAction } from "./family-devices.tsx";
 import { useLessonPreview } from "./lesson-preview.tsx";
 import { dateLabel, LessonForm, lessonStatus } from "./owner-forms.tsx";
@@ -29,7 +29,7 @@ export function LessonEditor({ api, lesson, subjects, families, previewReady, bu
   const [file, setFile] = useState<File>();
   const [fileInputKey, setFileInputKey] = useState(0);
   const [stage, setStage] = useState<keyof typeof statusText>();
-  const [pending, setPending] = useState<Upload>();
+  const [pending, setPending] = useState<Upload | undefined>(() => api.pendingUpload(lesson.id));
   const [previewNotice, setPreviewNotice] = useState("");
   const [editedRevision, setEditedRevision] = useState<string>();
   const hasUnsavedChanges = useRef(false);
@@ -43,29 +43,28 @@ export function LessonEditor({ api, lesson, subjects, families, previewReady, bu
     return () => { active = false; };
   }, [api, lesson.id, reportError, versionAttempt]);
 
-  async function upload(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!file) return;
+  async function upload(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    if (!file && !pending) return;
     setPreviewNotice("");
     await run(async () => {
       try {
-        const next = pending ?? await api.stageUpload(lesson.id, file, setStage);
+        const next = pending ?? await api.stageUpload(lesson.id, file!, setStage);
         setPending(next);
         setStage("validating");
         const version = await api.finalizeUpload(lesson.id, next);
-        setVersions(current => [version, ...(current ?? []).filter(item => item.id !== version.id)]);
+        setVersions(current => [version, ...(current ?? []).filter(item => item.id !== version.id)]
+          .sort((a, b) => b.versionNumber - a.versionNumber));
         setPending(undefined);
         setFile(undefined);
         setFileInputKey(current => current + 1);
         try {
-          await preview.prepare(version, next.file);
+          if (file) await preview.prepare(version, file);
         } catch {
           setPreviewNotice("Wersja została zapisana. Podgląd możesz pobrać z listy wersji.");
         }
-      } catch (error) {
-        if (error instanceof AdminError && error.status < 500 && error.status !== 429) setPending(undefined);
-        throw error;
       } finally {
+        setPending(api.pendingUpload(lesson.id));
         setStage(undefined);
       }
     }, "Plik przeszedł walidację. Zapisano wersję.");
@@ -132,15 +131,28 @@ export function LessonEditor({ api, lesson, subjects, families, previewReady, bu
     <div>
     <form className="panel stack-form upload-panel" hidden={history} onSubmit={event => void upload(event)}>
       <div><h3>Nowa wersja</h3><p>Jeden samodzielny plik HTML, maks. 20 MiB.</p></div>
-      <label>Plik HTML<input key={fileInputKey} type="file" accept=".html,text/html" disabled={busy} onChange={event => {
+      {pending && !stage && <div className="notice" role="status">
+        <p>Przesyłanie zostało przerwane. Możesz wznowić sprawdzanie bez ponownego przesyłania pliku.</p>
+        <p>Zapisanie wersji nie opublikuje jej. Zapis wznowienia jest dostępny w tej przeglądarce przez maksymalnie 7 dni.</p>
+        <div className="toolbar">
+          <button type="button" disabled={busy || !versions} onClick={() => void upload()}>Wznów sprawdzanie</button>
+          <button type="button" disabled={busy} onClick={() => void run(async () => {
+            api.discardUpload(pending);
+            setPending(api.pendingUpload(lesson.id));
+            setFile(undefined);
+            setFileInputKey(current => current + 1);
+          })}>Usuń zapis wznowienia</button>
+        </div>
+      </div>}
+      <label>Plik HTML<input key={fileInputKey} type="file" accept=".html,text/html" disabled={busy || Boolean(pending)} onChange={event => {
         setFile(event.currentTarget.files?.[0]);
         setPending(undefined);
         setPreviewNotice("");
       }} /></label>
       {file && <div className="file-summary"><Icon name="file" /><div><strong>{file.name}</strong>
         <p>{file.size.toLocaleString("pl-PL")} B</p></div></div>}
-      <button type="submit" className="primary" disabled={busy || !file || !versions}>
-        {pending ? "Ponów walidację" : "Prześlij i sprawdź"}
+      <button type="submit" className="primary" disabled={busy || Boolean(pending) || !file || !versions}>
+        Prześlij i sprawdź
       </button>
       {stage && <div className="notice" role="status"><p>{statusText[stage]}</p>
         <progress aria-label={statusText[stage]} /></div>}

@@ -59,7 +59,8 @@ async function mockOwnerApi(page: Page, lessons = [lesson]) {
     } else {
       const resource = path.split("/").at(-1);
       const data: Record<string, unknown> = {
-        token: { access_token: "fixture.session.token", expires_at: Math.floor(Date.now() / 1000) + 3600 },
+        token: { access_token: "fixture.session.token", expires_at: Math.floor(Date.now() / 1000) + 3600,
+          user: { id: "2df32d17-a17b-434f-9f4f-550d5fa31b13" } },
         subjects: { subjects: [subject] },
         lessons: { lessons },
         families: { families: [family] },
