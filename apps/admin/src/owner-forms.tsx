@@ -28,6 +28,7 @@ export function LessonForm({ lesson, subjects, families, busy, save, onDirty }: 
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const form = new FormData(event.currentTarget);
     const grade = formText(form, "grade");
     const input: LessonInput = {
@@ -46,20 +47,20 @@ export function LessonForm({ lesson, subjects, families, busy, save, onDirty }: 
   }
 
   return <><form onSubmit={submit} onChange={onDirty} className="stack-form lesson-form">
-    <label>Tytuł<input name="title" required maxLength={120} defaultValue={lesson?.title ?? ""} /></label>
-    <div className="lesson-fields"><label>Przedmiot<select name="subjectId" required defaultValue={lesson?.subjectId ?? ""}>
+    <label>Tytuł<input name="title" required maxLength={120} defaultValue={lesson?.title ?? ""} disabled={busy} /></label>
+    <div className="lesson-fields"><label>Przedmiot<select name="subjectId" required defaultValue={lesson?.subjectId ?? ""} disabled={busy}>
       <option value="">Wybierz przedmiot</option>
       {selectableSubjects.map(subject => <option key={subject.id} value={subject.id}>{subject.namePl}</option>)}
     </select></label>
-    <label>Klasa (opcjonalnie)<select name="grade" defaultValue={lesson?.grade ?? ""}>
+    <label>Klasa (opcjonalnie)<select name="grade" defaultValue={lesson?.grade ?? ""} disabled={busy}>
       <option value="">Bez oznaczenia</option>
       {[1, 2, 3, 4, 5, 6, 7, 8].map(grade => <option key={grade} value={grade}>{grade}</option>)}
     </select></label></div>
-    <label>Opis (opcjonalnie)<textarea name="description" maxLength={500} defaultValue={lesson?.description ?? ""} /></label>
-    <label>Udostępnij<select value={scope} onChange={event => setScope(event.target.value === "all" ? "all" : "selected")}>
+    <label>Opis (opcjonalnie)<textarea name="description" maxLength={500} defaultValue={lesson?.description ?? ""} disabled={busy} /></label>
+    <label>Udostępnij<select value={scope} disabled={busy} onChange={event => setScope(event.target.value === "all" ? "all" : "selected")}>
       <option value="selected">Wybrane rodziny</option><option value="all">Wszystkie rodziny</option>
     </select></label>
-    {scope === "selected" && <fieldset>
+    {scope === "selected" && <fieldset disabled={busy}>
       <legend>Przypisane rodziny</legend>
       {enabledFamilies.map(family => <label key={family.id} className="checkbox">
         <input type="checkbox" checked={assignments.includes(family.id)} onChange={event => {

@@ -101,12 +101,9 @@ async function closeOwner(serviceKey, id) {
   assert.equal(account.id, id);
   assert.ok(Date.parse(account.banned_until) > Date.now());
   const result = sql(`with fam as materialized (
-    select id from public.families where label='${runId} rodzina'
+    select id from public.families where label in ('${runId} rodzina','${runId} rodzina wykluczona')
   ), candidates as materialized (
-    select l.id,l.status from public.lessons l
-    join public.lesson_families f on f.lesson_id=l.id
-    where f.family_id in (select id from fam)
-      and l.title in ('${runId} skały i gleba','${runId} bez zmian')
+    select id,status from public.lessons where title in ('${runId} skały i gleba','${runId} bez zmian')
   ), lessons_close as (
     update public.lessons l set status='unpublished',active_version_id=null,published_at=null,
       deleted_at=coalesce(l.deleted_at,statement_timestamp()),updated_at=statement_timestamp()
@@ -119,7 +116,7 @@ async function closeOwner(serviceKey, id) {
     where id in (select id from fam) returning id
   ), devices_close as (
     update public.devices set revoked_at=coalesce(revoked_at,statement_timestamp())
-    where family_id in (select id from fam) and label='${runId} tablet' returning id
+    where family_id in (select id from fam) and label in ('${runId} tablet','${runId} tablet wykluczony') returning id
   ), codes_removed as (
     delete from public.pairing_codes where created_by=${exactOwner}
     and family_id in (select id from fam) returning id

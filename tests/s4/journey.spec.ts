@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { devices, expect, test, type BrowserContext, type Page, type Response } from "@playwright/test";
+import { type AdminLesson } from "../../packages/contracts/src/admin.ts";
+import { isCatalog, isPairReply } from "../../packages/contracts/src/device.ts";
 import { playFixture } from "../browser/fixture-interaction.ts";
 
 const original = readFileSync(new URL("../../fixtures/rocks-soil.html", import.meta.url));
@@ -18,7 +20,9 @@ if (!tag || !owner || !password || !backend) throw new Error("Run the S4 test wi
 const lessonTitle = tag + " skały i gleba";
 const otherTitle = tag + " bez zmian";
 const familyLabel = tag + " rodzina";
+const excludedFamilyLabel = tag + " rodzina wykluczona";
 const deviceLabel = tag + " tablet";
+const excludedDeviceLabel = tag + " tablet wykluczony";
 const version2 = Buffer.from(original.toString("utf8").replace("</body>", "<p id=\"s4-second-version\" hidden>Wersja druga</p></body>"));
 const otherFile = Buffer.from("<!doctype html><html lang=pl><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\"><title>Lekcja</title></head><body><h1>Lekcja bez zmian</h1></body></html>");
 
@@ -148,12 +152,13 @@ async function manageSubject(page: Page) {
   const initialName = tag + " przedmiot";
   const editedName = tag + " przedmiot zmieniony";
   await navigate(page, "Przedmioty");
+  await navigate(page, "Nowy przedmiot");
   await page.getByLabel("Nazwa przedmiotu").fill(initialName);
   await page.getByLabel("Identyfikator URL").fill(tag!);
   const created = edgeReply(page, "/admin/v1/subjects", "POST");
   await navigate(page, "Dodaj przedmiot");
   await safeStatus(await created, 201, "subject created");
-  await page.getByRole("article", { name: initialName, exact: true })
+  await page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: initialName, exact: true }) })
     .getByRole("button", { name: "Edytuj przedmiot" }).click();
   await page.getByLabel("Nazwa przedmiotu").fill(editedName);
   const { subject: { id } } = await (await created).json();
@@ -163,23 +168,36 @@ async function manageSubject(page: Page) {
   await safeStatus(updated, 200, "subject edited");
   expect(updated.request().postDataJSON()).not.toHaveProperty("slug");
   const archived = edgeReply(page, "/subjects/" + id, "PATCH");
-  const subject = page.getByRole("article", { name: editedName, exact: true });
+  const subject = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: editedName, exact: true }) });
   await subject.getByRole("button", { name: "Archiwizuj przedmiot" }).click();
+  await confirm(page, /^Archiwizować przedmiot/, "Archiwizuj przedmiot");
   await safeStatus(await archived, 200, "subject archived");
   await expect(subject.getByText(/W archiwum/)).toBeVisible();
 }
 
-async function createFamily(page: Page) {
+async function createFamily(page: Page, label: string) {
   await navigate(page, "Rodziny i urządzenia");
-  const response = edgeReply(page, "/admin/v1/families", "POST");
-  await page.getByLabel("Nazwa rodziny", { exact: true }).fill(familyLabel);
   await navigate(page, "Dodaj rodzinę");
-  await safeStatus(await response, 201, "family created");
+  const response = edgeReply(page, "/admin/v1/families", "POST");
+  await page.getByLabel("Nazwa rodziny", { exact: true }).fill(label);
+  await navigate(page, "Dodaj rodzinę");
+  const created = await response;
+  await safeStatus(created, 201, "family created: " + label);
+  return (await created.json()).family.id as string;
 }
 
-async function issueCode(page: Page) {
-  await navigate(page, "Rodziny i urządzenia");
-  const family = page.getByRole("article", { name: familyLabel, exact: true });
+async function selectFamily(page: Page, label: string) {
+  const region = page.getByRole("region", { name: "Rodziny i urządzenia", exact: true });
+  const picker = region.getByRole("combobox", { name: "Rodzina", exact: true });
+  const familyButton = region.getByRole("button", { name: label + " Liczba urządzeń:", exact: false });
+  await expect(picker.or(familyButton)).toBeVisible();
+  if (await picker.isVisible()) await picker.selectOption({ label });
+  else await familyButton.click();
+  return region.getByRole("article", { name: label, exact: true });
+}
+
+async function issueCode(page: Page, label: string) {
+  const family = await selectFamily(page, label);
   const response = edgeReply(page, "/pairing-codes", "POST");
   await family.getByRole("button", { name: "Wygeneruj kod", exact: true }).click();
   const issued = await response;
@@ -190,57 +208,144 @@ async function issueCode(page: Page) {
   return code as string;
 }
 
-async function createLesson(page: Page, title: string) {
+async function createLesson(page: Page, title: string, visibility: "all" | "selected", familyId: string) {
   await navigate(page, "Lekcje");
   await navigate(page, "Nowa lekcja");
   await page.getByLabel("Tytuł", { exact: true }).fill(title);
   await page.getByRole("combobox", { name: "Przedmiot", exact: true }).selectOption({ label: "Przyroda" });
-  const defaultFamily = page.getByRole("checkbox", { name: "Dom", exact: true });
-  await expect(defaultFamily).toBeChecked();
-  await defaultFamily.uncheck();
-  await page.getByRole("checkbox", { name: familyLabel, exact: true }).check();
+  if (visibility === "all") await page.getByLabel("Udostępnij").selectOption("all");
+  else {
+    const defaultFamily = page.getByRole("checkbox", { name: "Dom", exact: true });
+    await expect(defaultFamily).toBeChecked();
+    await defaultFamily.uncheck();
+    await page.getByRole("checkbox", { name: familyLabel, exact: true }).check();
+  }
   const response = edgeReply(page, "/admin/v1/lessons", "POST");
   await navigate(page, "Zapisz szkic");
+  if (visibility === "all") await confirm(page, "Udostępnić wszystkim rodzinom?", "Zapisz dla wszystkich rodzin");
   const created = await response;
-  await safeStatus(created, 201, "assigned draft created");
-  const { lesson } = await created.json();
+  await safeStatus(created, 201, "draft created with visibility " + visibility);
+  const { lesson } = await created.json() as { lesson: AdminLesson };
   expect(lesson.status).toBe("draft");
-  expect(lesson.visibility).toBe("selected");
+  expect(lesson.visibility).toBe(visibility);
+  expect(lesson.familyIds).toEqual(visibility === "all" ? [] : [familyId]);
+  return lesson;
+}
+
+function lessonRow(page: Page, title: string) {
+  return page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: title, exact: true }) });
 }
 
 async function selectLesson(page: Page, title: string) {
   await navigate(page, "Lekcje");
-  await page.getByRole("article", { name: title, exact: true })
-    .getByRole("button", { name: "Edytuj lekcję", exact: true }).click();
+  await lessonRow(page, title).getByRole("button", { name: `Edytuj lekcję: ${title}`, exact: true }).click();
 }
 
 function versionRow(page: Page, n: number) {
   return page.getByRole("article", { name: `Wersja ${n}`, exact: true });
 }
 
-async function publish(page: Page, n: number) {
-  const response = edgeReply(page, "/publish", "POST");
-  await versionRow(page, n).getByRole("button", { name: "Opublikuj tę wersję", exact: true }).click();
-  const published = await response;
-  await safeStatus(published, 200, "publish version " + n);
-  const { lesson } = await published.json();
-  expect(lesson.status).toBe("published");
+async function confirm(page: Page, title: string | RegExp, action: string) {
+  const dialog = page.getByRole("dialog", { name: title });
+  await dialog.getByRole("button", { name: action, exact: true }).click();
+  await expect(dialog).toHaveCount(0);
 }
 
-async function manualSync(page: Page) {
-  const response = edgeReply(page, "/device/v1/catalog", "GET");
-  await button(page, /Synchronizuj teraz|Spróbuj ponownie/).click();
-  await safeStatus(await response, 200, "authorized complete catalog snapshot");
+function publishButton(page: Page, n: number) {
+  return versionRow(page, n).getByRole("button", { name: "Opublikuj tę wersję", exact: true });
+}
+
+async function expectPublicationBlocked(page: Page, n: number) {
+  await expect(page.getByText("Zapisz zmiany w danych lekcji przed publikacją wersji.", { exact: true })).toBeVisible();
+  const action = publishButton(page, n);
+  await expect(action).toBeDisabled();
+  await action.dispatchEvent("click");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
+async function publish(page: Page, n: number, versionId: string, saved: AdminLesson, older = false) {
+  const response = edgeReply(page, "/publish", "POST");
+  await publishButton(page, n).click();
+  if (older) await confirm(page, `Opublikować ponownie wersję ${n}?`, "Opublikuj wersję");
+  const published = await response;
+  await safeStatus(published, 200, "publish version " + n);
+  expect(published.request().postDataJSON()).toEqual({ versionId, expectedUpdatedAt: saved.updatedAt });
+  const { lesson } = await published.json() as { lesson: AdminLesson };
+  expect(lesson.status).toBe("published");
+  expect(lesson.activeVersionId).toBe(versionId);
+  expect(lesson.visibility).toBe(saved.visibility);
+  expect(lesson.familyIds).toEqual(saved.familyIds);
+  return lesson;
+}
+
+async function manualSync(page: Page, status = 200) {
+  await navigate(page, "Ustawienia i pomoc");
+  const [response] = await Promise.all([
+    edgeReply(page, "/device/v1/catalog", "GET"),
+    button(page, /^(Synchronizuj teraz|Spróbuj ponownie)$/).click(),
+  ]);
+  await safeStatus(response, status, status === 200 ? "authorized complete catalog snapshot" :
+    "revoked device rejected while retaining installed content");
+  await navigate(page, "Ustawienia — wróć");
 }
 
 async function openSubject(page: Page) {
   await button(page, /Przyroda/).click();
 }
 
-async function exerciseOwnerAndChild(admin: Page, child: Page, childContext: BrowserContext, downloads: string[], touch: boolean) {
+async function saveLesson(page: Page, id: string, expectedStatus = 200) {
+  const saved = edgeReply(page, "/lessons/" + id, "PATCH");
+  await navigate(page, "Zapisz zmiany");
+  const response = await saved;
+  await safeStatus(response, expectedStatus, "save lesson metadata and audience");
+  return response;
+}
+
+async function pairDevice(page: Page, code: string, label: string, familyId: string) {
+  await page.getByLabel("Kod połączenia").fill(code);
+  await page.getByLabel(/Nazwa urządzenia/).fill(label);
+  const pair = edgeReply(page, "/device/v1/pair", "POST");
+  const initialCatalog = edgeReply(page, "/device/v1/catalog", "GET");
+  await navigate(page, "Połącz urządzenie");
+  const paired = await pair;
+  await safeStatus(paired, 200, "device paired: " + label);
+  const identity: unknown = await paired.json();
+  if (!isPairReply(identity)) throw new Error("Invalid response from device pairing.");
+  expect(identity.familyId).toBe(familyId);
+  const catalogResponse = await initialCatalog;
+  await safeStatus(catalogResponse, 200, "initial device catalog: " + label);
+  const catalog: unknown = await catalogResponse.json();
+  if (!isCatalog(catalog)) throw new Error("Invalid response from device catalog.");
+  expect(catalog.family.id).toBe(familyId);
+  return { identity, catalog };
+}
+
+async function expectDownloadDenied(token: string, lessonId: string, versionId: string, status: number, label: string) {
+  const response = await fetch(backend + "/functions/v1/device-api/device/v1/download-url", {
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(25_000),
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Origin: childOrigin },
+    body: JSON.stringify({ lessonId, versionId }),
+  });
+  expect(response.status, label).toBe(status);
+  expect(Object.keys(await response.json())).toEqual(["error"]);
+  console.log(JSON.stringify({ check: label, status }));
+}
+
+async function exerciseOwnerAndChild(admin: Page, child: Page, excludedChild: Page, touch: boolean) {
+  const childContext = child.context();
+  const downloads = observeDownloads(childContext);
+  const excludedDownloads = observeDownloads(excludedChild.context());
+  const publicationRequests: string[] = [];
+  admin.on("request", request => {
+    const url = new URL(request.url());
+    if (url.origin === backend && request.method() === "POST" && url.pathname.endsWith("/publish")) {
+      publicationRequests.push(url.pathname);
+    }
+  });
   await manageSubject(admin);
-  await createFamily(admin);
-  await createLesson(admin, lessonTitle);
+  const familyId = await createFamily(admin, familyLabel);
+  const excludedFamilyId = await createFamily(admin, excludedFamilyLabel);
+  const draft = await createLesson(admin, lessonTitle, "all", familyId);
   const v1 = await upload(admin, original, "rocks-soil.html");
   const originalPreview = versionRow(admin, 1).getByRole("button", { name: "Podgląd", exact: true });
   await originalPreview.click();
@@ -250,30 +355,56 @@ async function exerciseOwnerAndChild(admin: Page, child: Page, childContext: Bro
   await navigate(admin, "Zamknij podgląd");
   await expect(admin.locator("iframe.proof-frame")).toHaveCount(0);
   await expect.poll(() => previewCount(admin)).toBe(0);
-  await publish(admin, 1);
-  await navigate(admin, "Lekcje");
-  const publishedCard = admin.getByRole("article", { name: lessonTitle, exact: true });
-  await expect(publishedCard).toContainText("Identyfikator aktywnej wersji");
-  await expect(publishedCard).toContainText(v1.id);
-  await createLesson(admin, otherTitle);
+  const audience = admin.getByLabel("Udostępnij");
+  await expect(audience).toHaveValue("all");
+  await audience.selectOption("selected");
+  await expectPublicationBlocked(admin, 1);
+  const assignedFamily = admin.getByRole("checkbox", { name: familyLabel, exact: true });
+  await assignedFamily.check();
+  const titleField = admin.getByLabel("Tytuł", { exact: true });
+  await titleField.fill("   ");
+  await saveLesson(admin, draft.id, 400);
+  await expect(admin.getByRole("alert")).toBeVisible();
+  await expect(assignedFamily).toBeChecked();
+  await expect(titleField).toHaveValue("   ");
+  await navigate(admin, "Odśwież dane");
+  await confirm(admin, "Odrzucić niezapisane zmiany?", "Anuluj");
+  await expectPublicationBlocked(admin, 1);
+  expect(publicationRequests).toHaveLength(0);
+  await titleField.fill(lessonTitle);
+  const audienceSave = await saveLesson(admin, draft.id);
+  const { lesson: savedAudience } = await audienceSave.json() as { lesson: AdminLesson };
+  expect(savedAudience).toMatchObject({ status: "draft", visibility: "selected", familyIds: [familyId] });
+  expect(savedAudience.updatedAt).not.toBe(draft.updatedAt);
+  const firstPublication = await publish(admin, 1, v1.id, savedAudience);
+  await navigate(admin, "Wróć do listy lekcji");
+  const publishedRow = lessonRow(admin, lessonTitle);
+  await expect(publishedRow.getByRole("cell", { name: "Opublikowana", exact: true })).toBeVisible();
+  await expect(publishedRow.getByRole("cell", { name: new RegExp(`^(?:Aktywna wersja: )?${v1.id.slice(0, 8)}…$`) })).toBeVisible();
+  await expect(publishedRow.getByRole("cell", { name: new RegExp(`^(?:Rodziny: )?${familyLabel}$`) })).toBeVisible();
+  const otherDraft = await createLesson(admin, otherTitle, "selected", familyId);
   const unchanged = await upload(admin, otherFile, "unchanged.html");
-  await publish(admin, 1);
+  const otherPublished = await publish(admin, 1, unchanged.id, otherDraft);
 
-  const code = await issueCode(admin);
+  await navigate(admin, "Rodziny i urządzenia");
+  const code = await issueCode(admin, familyLabel);
   await checkShell(await child.goto(childOrigin), childOrigin);
   const blocked = await child.evaluate(async endpoint => {
     try { await fetch(endpoint + "/functions/v1/admin-api/admin/v1/subjects", { credentials: "omit" }); return false; }
     catch { return true; }
   }, backend!);
   expect(blocked).toBe(true);
-  await child.getByLabel("Kod połączenia").fill(code);
-  await child.getByLabel(/Nazwa urządzenia/).fill(deviceLabel);
-  const pair = edgeReply(child, "/device/v1/pair", "POST");
-  await navigate(child, "Połącz urządzenie");
-  await safeStatus(await pair, 200, "one disposable device paired");
+  const authorized = await pairDevice(child, code, deviceLabel, familyId);
+  expect(authorized.catalog.lessons.map(lesson => lesson.id).sort()).toEqual([draft.id, otherDraft.id].sort());
   await ready(child, 2, 2);
   expect(new Set(downloads)).toEqual(new Set([v1.id, unchanged.id]));
   expect(downloads).toHaveLength(2);
+  await checkShell(await excludedChild.goto(childOrigin), childOrigin);
+  const excluded = await pairDevice(excludedChild, await issueCode(admin, excludedFamilyLabel), excludedDeviceLabel, excludedFamilyId);
+  expect(excluded.catalog.lessons.map(lesson => lesson.id)).not.toContain(draft.id);
+  await expect(excludedChild.getByText("Nie ma jeszcze lekcji.", { exact: true })).toBeVisible();
+  expect(excludedDownloads).toHaveLength(0);
+  await expectDownloadDenied(excluded.identity.deviceToken, draft.id, v1.id, 404, "excluded device denied initial version grant");
   const worker = await child.evaluate(() => navigator.serviceWorker.controller?.scriptURL);
   expect(worker).toBeTruthy();
 
@@ -289,6 +420,7 @@ async function exerciseOwnerAndChild(admin: Page, child: Page, childContext: Bro
   await expectOriginalSource(child);
   await playFixture(originalOffline, touch);
   await closeChild(child);
+  await navigate(child, "Wróć do przedmiotów");
   await childContext.setOffline(false);
   await ready(child, 2, 2);
   await child.evaluate(() => {
@@ -304,6 +436,7 @@ async function exerciseOwnerAndChild(admin: Page, child: Page, childContext: Bro
   expect(v2.versionNumber).toBe(2);
   await signIn(admin);
   await selectLesson(admin, lessonTitle);
+  await navigate(admin, "Historia wersji");
   const retainedPreviews = await previewCount(admin);
   const olderGrant = edgeReply(admin, "/download-url", "POST");
   await versionRow(admin, 1).getByRole("button", { name: "Podgląd", exact: true }).click();
@@ -316,46 +449,83 @@ async function exerciseOwnerAndChild(admin: Page, child: Page, childContext: Bro
   await expect.poll(() => previewCount(admin)).toBe(retainedPreviews);
 
   start = downloads.length;
-  await publish(admin, 2);
+  const secondPublication = await publish(admin, 2, v2.id, firstPublication);
   await manualSync(child);
   await ready(child, 2, 2);
   expect(downloads.slice(start)).toEqual([v2.id]);
+  await openSubject(child);
   await expect((await openLesson(child, lessonTitle)).locator("#s4-second-version")).toHaveCount(1);
   await closeChild(child);
+  await navigate(child, "Wróć do przedmiotów");
   expect(await child.evaluate(() => navigator.serviceWorker.controller?.scriptURL)).toBe(worker);
 
   start = downloads.length;
-  await publish(admin, 1);
+  await navigate(admin, "Wróć do danych lekcji");
+  const excludedAssignment = admin.getByRole("checkbox", { name: excludedFamilyLabel, exact: true });
+  await excludedAssignment.check();
+  await navigate(admin, "Historia wersji");
+  await expectPublicationBlocked(admin, 1);
+  expect(publicationRequests).toHaveLength(3);
+  await navigate(admin, "Wróć do danych lekcji");
+  await expect(excludedAssignment).toBeChecked();
+  await excludedAssignment.uncheck();
+  const { lesson: unchangedAudience } = await (await saveLesson(admin, draft.id)).json() as { lesson: AdminLesson };
+  expect(unchangedAudience.familyIds).toEqual([familyId]);
+  await admin.getByLabel("Opis (opcjonalnie)").fill("Opis sprawdzony podczas wycofania wersji.");
+  await navigate(admin, "Historia wersji");
+  await expectPublicationBlocked(admin, 1);
+  expect(publicationRequests).toHaveLength(3);
+  await navigate(admin, "Wróć do danych lekcji");
+  const metadataSave = await saveLesson(admin, draft.id);
+  expect(metadataSave.request().postDataJSON().expectedUpdatedAt).toBe(unchangedAudience.updatedAt);
+  expect(unchangedAudience.updatedAt).not.toBe(secondPublication.updatedAt);
+  const { lesson: savedMetadata } = await metadataSave.json() as { lesson: AdminLesson };
+  expect(savedMetadata.description).toBe("Opis sprawdzony podczas wycofania wersji.");
+  await navigate(admin, "Historia wersji");
+  await publish(admin, 1, v1.id, savedMetadata, true);
+  expect(publicationRequests).toHaveLength(4);
+  await expectDownloadDenied(excluded.identity.deviceToken, draft.id, v1.id, 404, "excluded device denied rollback version grant");
   await manualSync(child);
   await ready(child, 2, 2);
   expect(downloads.slice(start).every(id => id === v1.id)).toBe(true);
+  await openSubject(child);
   const rolledBack = await openLesson(child, lessonTitle);
   await expect(rolledBack.locator("#s4-second-version")).toHaveCount(0);
   await expect(rolledBack.locator(".slide")).toHaveCount(12);
   await closeChild(child);
+  await navigate(child, "Wróć do przedmiotów");
   expect(await child.evaluate(() => navigator.serviceWorker.controller?.scriptURL)).toBe(worker);
   await expect(child.locator("html")).toHaveAttribute("data-s4-controller-changed", "false");
 
   const unpublication = edgeReply(admin, "/unpublish", "POST");
+  await navigate(admin, "Wróć do danych lekcji");
   await navigate(admin, "Ukryj lekcję");
+  await confirm(admin, "Ukryć lekcję w katalogu dzieci?", "Ukryj lekcję");
   await safeStatus(await unpublication, 200, "unpublish with optimistic revision");
   await manualSync(child);
   await ready(child, 1, 1);
+  await openSubject(child);
+  await expect(child.getByRole("heading", { name: otherTitle, exact: true })).toBeVisible();
   await expect(child.getByRole("heading", { name: lessonTitle, exact: true })).toHaveCount(0);
 
   await navigate(admin, "Rodziny i urządzenia");
-  const device = admin.getByRole("listitem", { name: deviceLabel, exact: true });
+  const family = await selectFamily(admin, familyLabel);
+  const device = family.getByRole("listitem", { name: deviceLabel, exact: true });
   const revoke = edgeReply(admin, "/revoke", "POST");
-  const warning = admin.waitForEvent("dialog");
   await device.getByRole("button", { name: "Unieważnij dostęp", exact: true }).click();
-  const text = (await warning).message();
-  expect(text).toMatch(/zdalnie usunąć/);
-  expect(text).toMatch(/podpisany adres pobierania.*do wygaśnięcia/);
+  const revokeTitle = `Unieważnić dostęp urządzenia „${deviceLabel}”?`;
+  const warning = admin.getByRole("dialog", { name: revokeTitle });
+  await expect(warning).toContainText(/zdalnie usunąć/);
+  await expect(warning).toContainText(/podpisany adres pobierania.*do wygaśnięcia/);
+  await confirm(admin, revokeTitle, "Unieważnij dostęp");
   await safeStatus(await revoke, 200, "device revoked after showing both limitations");
-  const denied = edgeReply(child, "/device/v1/catalog", "GET");
-  await button(child, /Synchronizuj teraz|Spróbuj ponownie/).click();
-  await safeStatus(await denied, 403, "revoked device rejected while retaining installed content");
+  await expect(device).toContainText("Dostęp cofnięty");
+  await expectDownloadDenied(authorized.identity.deviceToken, otherPublished.id, unchanged.id, 403, "revoked device denied a new grant for an otherwise visible lesson");
+  await manualSync(child, 403);
   await expect(child.getByText(/Pobrane lekcje pozostają dostępne offline/)).toBeVisible();
+  await childContext.setOffline(true);
+  await child.reload();
+  await openSubject(child);
   await expect((await openLesson(child, otherTitle)).getByRole("heading", { name: "Lekcja bez zmian" })).toBeVisible();
   await navigate(admin, "Wyloguj");
   await expect(button(admin, "Zaloguj")).toBeVisible();
@@ -373,17 +543,17 @@ test("owner-to-child original fixture, offline, incremental update and rollback"
   expect(version2.length).toBeGreaterThan(original.length);
   const adminContext = await browser.newContext();
   const childContext = await browser.newContext(hasTouch ? { ...devices["Galaxy Tab S4"] } : {});
+  const excludedContext = await browser.newContext();
   try {
     const admin = await adminContext.newPage();
     await admin.clock.install();
-    admin.on("dialog", dialog => void dialog.accept());
     const child = await childContext.newPage();
-    const downloads = observeDownloads(childContext);
+    const excludedChild = await excludedContext.newPage();
     await signIn(admin);
-    await exerciseOwnerAndChild(admin, child, childContext, downloads, Boolean(hasTouch));
+    await exerciseOwnerAndChild(admin, child, excludedChild, Boolean(hasTouch));
     console.log(JSON.stringify({ engine: browser.browserType().name(), version: browser.version(), emulatedTablet: hasTouch,
       backend, originSplit: new URL(admin.url()).origin !== new URL(child.url()).origin, originalDigest, originalBytes: original.length }));
   } finally {
-    await Promise.all([adminContext.close(), childContext.close()]);
+    await Promise.all([adminContext.close(), childContext.close(), excludedContext.close()]);
   }
 });

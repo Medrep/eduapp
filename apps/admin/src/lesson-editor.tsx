@@ -31,6 +31,8 @@ export function LessonEditor({ api, lesson, subjects, families, previewReady, bu
   const [stage, setStage] = useState<keyof typeof statusText>();
   const [pending, setPending] = useState<Upload>();
   const [previewNotice, setPreviewNotice] = useState("");
+  const [editedRevision, setEditedRevision] = useState<string>();
+  const hasUnsavedChanges = useRef(false);
   const preview = useLessonPreview(previewReady, lesson.title);
 
   useEffect(() => {
@@ -70,7 +72,12 @@ export function LessonEditor({ api, lesson, subjects, families, previewReady, bu
   }
 
   function publish(version: AdminVersion) {
-    const action = () => void run(async () => onLesson(await api.publish(lesson, version.id)), "Opublikowano wersję lekcji.");
+    const canPublish = () => !busy && editedRevision === undefined && !hasUnsavedChanges.current;
+    if (!canPublish()) return;
+    const action = () => {
+      if (!canPublish()) return;
+      void run(async () => onLesson(await api.publish(lesson, version.id)), "Opublikowano wersję lekcji.");
+    };
     if (version.id === versions?.[0]?.id) action();
     else confirmation.confirm({ title: `Opublikować ponownie wersję ${version.versionNumber}?`,
       detail: "Wybrana wersja zastąpi obecną po synchronizacji urządzeń.", label: "Opublikuj wersję", action });
@@ -108,9 +115,17 @@ export function LessonEditor({ api, lesson, subjects, families, previewReady, bu
     <div className={history ? "editor-history" : "editor-grid"}>
     <div className="panel" hidden={history}>
       <h3>Dane lekcji</h3>
-      <LessonForm key={lesson.updatedAt} lesson={lesson} subjects={subjects} families={families} busy={busy}
-        onDirty={() => onDirty(true)} save={input => { void run(async () => {
+      <LessonForm key={editedRevision ?? lesson.updatedAt} lesson={lesson} subjects={subjects} families={families} busy={busy}
+        onDirty={() => {
+          if (hasUnsavedChanges.current) return;
+          hasUnsavedChanges.current = true;
+          // Keep the draft mounted if another action updates the lesson revision.
+          setEditedRevision(lesson.updatedAt);
+          onDirty(true);
+        }} save={input => { void run(async () => {
           onLesson(await api.saveLesson(lesson, input));
+          hasUnsavedChanges.current = false;
+          setEditedRevision(undefined);
           onDirty(false);
         }, "Zapisano zmiany."); }} />
     </div>
@@ -134,6 +149,7 @@ export function LessonEditor({ api, lesson, subjects, families, previewReady, bu
     {preview.panel}
     <section className={history ? "panel versions-section" : "versions-section"} aria-label="Wersje lekcji">
       <h3>{history ? "Historia wersji" : "Wersje lekcji"}</h3>
+      {editedRevision !== undefined && <p className="notice" role="status">Zapisz zmiany w danych lekcji przed publikacją wersji.</p>}
       {versionLoadFailed ? <div className="panel">
         <p>Nie udało się pobrać listy wersji.</p>
         <button type="button" disabled={busy} onClick={() => {
@@ -158,7 +174,7 @@ export function LessonEditor({ api, lesson, subjects, families, previewReady, bu
               await preview.show(version, () => api.downloadVersion(lesson.id, version), trigger);
             });
           }}>Podgląd</button>
-          <button className="primary" type="button" disabled={busy || (lesson.status === "published" && lesson.activeVersionId === version.id)}
+          <button className="primary" type="button" disabled={busy || editedRevision !== undefined || active?.id === version.id}
             onClick={() => publish(version)}>{active?.id === version.id ? "Aktywna wersja" : "Opublikuj tę wersję"}</button>
         </div>
       </article>)}

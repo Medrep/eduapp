@@ -204,6 +204,13 @@ function Dashboard({ session, previewReady, onLogout, onDenied }: {
     if (next === "families") void run(async () => setDevices(await api.devices()));
   }
 
+  function refreshView() {
+    leave(() => {
+      if (dirty) setSelection(undefined);
+      void refresh();
+    });
+  }
+
   const onLesson = (lesson: AdminLesson) => setLessons(current => upsert(current, lesson));
   const onSubject = (subject: AdminSubject) => setSubjects(current => upsert(current, subject));
   const subject = subjects.find(item => selection === `id:${item.id}`);
@@ -230,7 +237,7 @@ function Dashboard({ session, previewReady, onLogout, onDenied }: {
       </aside>
       <div className="admin-topbar">
         <span>Panel administratora</span>
-        <button type="button" className="admin-refresh" aria-label="Odśwież dane" onClick={() => void refresh()} disabled={busy}>
+        <button type="button" className="admin-refresh" aria-label="Odśwież dane" onClick={refreshView} disabled={busy}>
           <Icon name="refresh" /><span>Odśwież dane</span>
         </button>
       </div>
