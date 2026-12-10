@@ -48,15 +48,16 @@ export function registerStaticShellWorker(cachePrefix: string, childRecovery?: (
     event.waitUntil(populate());
   });
 
+  async function ready() {
+    const cache = await caches.open(cacheName);
+    const entries = new Set((await cache.keys()).map(request => request.url));
+    const wrapperEntry = await cache.match(wrapperUrl);
+    return [...shellAssets].every(path => entries.has(new URL(path, origin).href)) &&
+      Boolean(wrapperEntry && await matchesWrapperResponse(wrapperEntry, wrapperUrl, wrapper));
+  }
+
   if (childRecovery) {
     let repair: Promise<void> | undefined;
-    async function ready() {
-      const cache = await caches.open(cacheName);
-      const entries = new Set((await cache.keys()).map(request => request.url));
-      const wrapperEntry = await cache.match(wrapperUrl);
-      return [...shellAssets].every(path => entries.has(new URL(path, origin).href)) &&
-        Boolean(wrapperEntry && await matchesWrapperResponse(wrapperEntry, wrapperUrl, wrapper));
-    }
     worker.addEventListener("message", (event) => {
       const port = event.ports[0];
       if (!port || !["check-child-shell", "repair-child-shell"].includes(String(event.data))) return;
@@ -108,7 +109,9 @@ export function registerStaticShellWorker(cachePrefix: string, childRecovery?: (
     if (childRecovery && url.pathname === "/" && request.mode === "navigate") {
       event.respondWith((async () => {
         const cached = await caches.match(url.href, { cacheName }).catch(() => undefined);
-        return cached ?? fetch(request, { cache: "no-store" }).catch(childRecovery);
+        // A cached document alone cannot boot if a precached module is missing.
+        if (cached && await ready().catch(() => false)) return cached;
+        return fetch(request, { cache: "no-store" }).catch(childRecovery);
       })());
       return;
     }

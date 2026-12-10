@@ -480,3 +480,100 @@ test("AT-15 cold child navigation gives inert offline recovery when only the she
     await server.stop();
   }
 });
+
+test("F5 cold child restart gives inert recovery when cached HTML has lost its entry bundle", async ({ playwright, browserName }, testInfo) => {
+  test.skip(browserName !== "chromium", "HTTP cache eviction and disabling use Chromium CDP.");
+  test.setTimeout(60_000);
+  const server = await startVersionedShell("child", undefined, false, true);
+  const profile = await mkdtemp(join(tmpdir(), "moja-nauka-f5-profile-"));
+  let context: BrowserContext | undefined;
+  const launch = () => playwright[browserName].launchPersistentContext(profile, profileOptions(testInfo));
+  try {
+    context = await launch();
+    const page = context.pages()[0] ?? await context.newPage();
+    await page.goto(server.origin);
+    await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+    await page.getByLabel("Kod połączenia").fill("ABCDE-FG234");
+    await page.getByRole("button", { name: "Połącz urządzenie" }).click();
+    await expect(page.getByText("Dostępne offline: 2 z 2")).toBeVisible();
+    await showChild(page);
+    await exactSource(page);
+    await page.getByRole("button", { name: "Wróć do biblioteki" }).click();
+    const downloads = server.contentHits();
+    expect(downloads).toBe(2);
+
+    const damaged = await page.evaluate(async name => {
+      const cache = await caches.open(name);
+      const before = (await cache.keys()).map(request => request.url).sort();
+      const html = await (await cache.match("/"))?.text();
+      if (!html) throw new Error("Missing cached HTML");
+      const document = new DOMParser().parseFromString(html, "text/html");
+      const entry = document.querySelector('script[type="module"][src]')?.getAttribute("src");
+      if (!entry || !entry.endsWith(".js")) throw new Error("Missing boot-critical module script");
+      const entryUrl = new URL(entry, location.origin).href;
+      if (!await cache.delete(entryUrl)) throw new Error("Entry bundle was not cached");
+      return {
+        entry,
+        before,
+        after: (await cache.keys()).map(request => request.url).sort(),
+        htmlPreserved: await (await cache.match("/"))?.text() === html,
+        entryMissing: !await cache.match(entryUrl),
+      };
+    }, server.currentCache);
+    expect(damaged.htmlPreserved).toBe(true);
+    expect(damaged.entryMissing).toBe(true);
+    expect(damaged.after).toEqual(damaged.before.filter(url => url !== server.origin + damaged.entry));
+    const marker = await markCachedShell(page, server.currentCache);
+    // Neither a warm document nor the browser's disk/memory HTTP cache may supply the module.
+    const session = await context.newCDPSession(page);
+    await session.send("Network.clearBrowserCache");
+    await context.close();
+    context = undefined;
+    server.disconnect();
+    const requests = server.hits();
+
+    context = await launch();
+    await context.setOffline(true);
+    const cold = context.pages()[0] ?? await context.newPage();
+    const coldSession = await context.newCDPSession(cold);
+    await coldSession.send("Network.enable");
+    await coldSession.send("Network.clearBrowserCache");
+    await coldSession.send("Network.setCacheDisabled", { cacheDisabled: true });
+    const failedRequests: string[] = [];
+    cold.on("requestfailed", request => failedRequests.push(new URL(request.url()).pathname));
+    const response = await cold.goto(server.origin);
+    console.log(JSON.stringify({ finding: "F5", restarted: true, httpCacheDisabled: true,
+      removedOnly: damaged.entry, htmlPreserved: damaged.htmlPreserved, cacheEntriesBefore: damaged.before.length,
+      cacheEntriesAfter: damaged.after.length, status: response?.status(), fromServiceWorker: response?.fromServiceWorker(),
+      cachedHtmlReturned: response?.headers()["x-moja-nauka-offline-proof"] === marker,
+      emptyRoot: await cold.locator("#root:empty").count(), recoveryHeadings: await cold.locator("h1").allTextContents(), failedRequests }));
+    expect(response?.fromServiceWorker()).toBe(true);
+    expect(response?.status()).toBe(503);
+    expect(response?.headers()["cache-control"]).toBe("no-store");
+    expect(response?.headers()["content-type"]).toBe("text/html; charset=utf-8");
+    expect(response?.headers()["content-security-policy"]).toBe(
+      "default-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; sandbox");
+    expect(response?.headers()["referrer-policy"]).toBe("no-referrer");
+    expect(response?.headers()["x-content-type-options"]).toBe("nosniff");
+    await expect(cold.getByRole("heading", { name: "Nie można teraz otworzyć aplikacji." })).toBeVisible();
+    await expect(cold.locator("script, iframe, form, #root")).toHaveCount(0);
+    expect(server.hits()).toBe(requests);
+
+    server.reconnect();
+    await context.setOffline(false);
+    await cold.goto(server.origin);
+    await expect(cold.getByText("Dostępne offline: 2 z 2")).toBeVisible();
+    await expect.poll(() => cold.evaluate(async ({ name, entry }) => {
+      const cache = await caches.open(name);
+      return Boolean(await cache.match(entry));
+    }, { name: server.currentCache, entry: damaged.entry })).toBe(true);
+    await showChild(cold);
+    await exactSource(cold);
+    expect(server.contentHits()).toBe(downloads);
+    console.log(JSON.stringify({ finding: "F5", restoredOnline: true, idbLessonsIntact: true, exactBlob: true, extraDownloads: 0 }));
+  } finally {
+    await context?.close();
+    await server.stop();
+    await rm(profile, { recursive: true, force: true });
+  }
+});
