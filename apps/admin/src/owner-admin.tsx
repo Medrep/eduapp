@@ -282,7 +282,7 @@ function Dashboard({ session, previewReady, onLogout, onDenied }: {
         </div>
         {selection && <div className="panel subject-form-panel">
           <h3 id="admin-view-heading" tabIndex={-1}>{subject ? `Edytuj: ${subject.namePl}` : "Nowy przedmiot"}</h3>
-          <SubjectForm key={subject?.id ?? "new"} busy={busy} {...(subject ? { subject } : {})}
+          <SubjectForm subjects={subjects} key={subject?.id ?? "new"} busy={busy} {...(subject ? { subject } : {})}
             save={input => void run(async () => {
               const { namePl, sortOrder } = input;
               onSubject(await (subject ? api.saveSubject(subject.id, { namePl, sortOrder }) : api.createSubject(input)));

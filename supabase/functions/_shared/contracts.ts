@@ -11,6 +11,7 @@ const visibility = z.enum(["selected", "all"]);
 const familyIds = z.array(uuid).max(1000).refine((ids) => new Set(ids).size === ids.length);
 const fields = {
   subjectId: uuid,
+  sortOrder: z.number().int().min(0).max(2147483647).optional(),
   title: requiredLabel(120),
   description: z.string().max(500).nullable().optional(),
   grade: grade.optional(),

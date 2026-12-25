@@ -151,6 +151,7 @@ const viewerFrame = (page: Page) => wrapperFrame(page).locator("iframe").content
 
 async function showChild(page: Page) {
   await page.getByRole("button", { name: /Przyroda/ }).click();
+  await expect(page.locator(".lesson-card h2")).toHaveText(["Skały i gleba", "Obieg wody"]);
   await page.getByRole("listitem").filter({ hasText: "Skały i gleba" }).getByRole("button", { name: "Otwórz lekcję" }).click();
   await expect(viewerFrame(page).locator(".slide.active")).toBeVisible();
 }

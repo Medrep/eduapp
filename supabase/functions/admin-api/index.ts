@@ -15,7 +15,7 @@ function subjectDto(row: Row) {
 
 function lessonDto(row: Row) {
   return {
-    id: row.id, subjectId: row.subject_id, title: row.title, description: row.description, grade: row.grade,
+    id: row.id, subjectId: row.subject_id, sortOrder: row.sort_order, title: row.title, description: row.description, grade: row.grade,
     visibility: row.visibility, status: row.status, activeVersionId: row.active_version_id,
     publishedAt: row.published_at, updatedAt: row.updated_at, createdAt: row.created_at, familyIds: row.family_ids,
   };
@@ -56,7 +56,7 @@ async function issueCode(owner: Actor, familyId: string) {
 async function listLessons(query: URLSearchParams) {
   const filters = validated(lessonQuery, queryValues(query));
   const params: Record<string, string> = {
-    select: "id,subject_id,title,description,grade,visibility,status,active_version_id,published_at,created_at,updated_at,lesson_families(family_id)",
+    select: "id,subject_id,sort_order,title,description,grade,visibility,status,active_version_id,published_at,created_at,updated_at,lesson_families(family_id)",
     deleted_at: "is.null",
     order: "updated_at.desc,id.asc",
   };

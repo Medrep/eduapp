@@ -158,8 +158,7 @@ function LessonLibrary() {
   }, [catalog]);
   const subject = subjects.find(entry => entry.id === selectedSubject);
   const subjectId = subject?.id;
-  const lessons = useMemo(() => subjectId ? (catalog?.lessons ?? []).filter(lesson => lesson.subjectId === subjectId)
-    .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt) || a.title.localeCompare(b.title, "pl")) : [], [catalog, subjectId]);
+  const lessons = useMemo(() => subjectId ? (catalog?.lessons ?? []).filter(lesson => lesson.subjectId === subjectId) : [], [catalog, subjectId]);
   const tryAgain = Boolean(error || failures.length || library?.missing.size);
   const panel = panelSelection?.generation === generation ? panelSelection?.name : undefined;
   function openPanel(name: "settings" | "sync", opener: string) {
@@ -343,7 +342,7 @@ function LessonLibrary() {
     <main className="child-content library-content">
       {subject ? <>
         <h1 id="subject-heading" className="page-title subject-title" tabIndex={-1}>{subject.namePl}</h1>
-        <p className="subject-meta">{lessonsLabel(lessons.length)} · od najnowszych</p>
+        <p className="subject-meta">{lessonsLabel(lessons.length)}</p>
       </> : <div className="library-greeting">
         <h2 className="page-title">Czego dziś się uczymy?</h2>
         <p className="page-description">Wybierz przedmiot.</p>

@@ -153,14 +153,35 @@ async function manageSubject(page: Page) {
   const editedName = tag + " przedmiot zmieniony";
   await navigate(page, "Przedmioty");
   await navigate(page, "Nowy przedmiot");
-  await page.getByLabel("Nazwa przedmiotu").fill(initialName);
-  await page.getByLabel("Identyfikator URL").fill(tag!);
+  const name = page.getByLabel("Nazwa przedmiotu");
+  const slug = page.getByLabel("Identyfikator URL");
+  for (const [label, expected] of [
+    ["Fotografia", "fotografia"], ["Język polski", "jezyk-polski"], ["Historia sztuki", "historia-sztuki"],
+    ["Zajęcia techniczne", "zajecia-techniczne"], ["  Łamigłówki... / --  ŻÓŁĆ! ", "lamiglowki-zolc"],
+    ["A".repeat(60), "a".repeat(50)], ["!?", ""],
+  ] as const) {
+    await name.fill(label);
+    await expect(slug).toHaveValue(expected);
+  }
+  await navigate(page, "Dodaj przedmiot");
+  await expect(page.getByText(/Podaj identyfikator URL/)).toBeVisible();
+  await name.fill("Przyroda");
+  await navigate(page, "Dodaj przedmiot");
+  await expect(page.getByText(/identyfikator URL jest już zajęty/)).toBeVisible();
+  await slug.fill("bad slug");
+  await navigate(page, "Dodaj przedmiot");
+  await expect(page.getByText(/Podaj identyfikator URL/)).toBeVisible();
+  await slug.fill(tag!);
+  await name.fill(initialName);
+  await expect(slug).toHaveValue(tag!);
   const created = edgeReply(page, "/admin/v1/subjects", "POST");
   await navigate(page, "Dodaj przedmiot");
   await safeStatus(await created, 201, "subject created");
   await page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: initialName, exact: true }) })
     .getByRole("button", { name: "Edytuj przedmiot" }).click();
   await page.getByLabel("Nazwa przedmiotu").fill(editedName);
+  await expect(slug).toHaveValue(tag!);
+  await expect(slug).not.toBeEditable();
   const { subject: { id } } = await (await created).json();
   const edited = edgeReply(page, "/subjects/" + id, "PATCH");
   await navigate(page, "Zapisz przedmiot");
@@ -408,7 +429,21 @@ async function exerciseOwnerAndChild(admin: Page, child: Page, excludedChild: Pa
   const worker = await child.evaluate(() => navigator.serviceWorker.controller?.scriptURL);
   expect(worker).toBeTruthy();
 
+  expect(otherDraft.sortOrder).toBeGreaterThan(draft.sortOrder!);
+  const titles = child.locator(".lesson-card h2");
+  await openSubject(child);
+  await expect(titles).toHaveText([lessonTitle, otherTitle]);
+  await navigate(child, "Wróć do przedmiotów");
   let start = downloads.length;
+  await selectLesson(admin, otherTitle);
+  await admin.getByLabel("Kolejność", { exact: true }).fill("0");
+  const reordered = (await (await saveLesson(admin, otherDraft.id)).json()).lesson;
+  expect(reordered).toMatchObject({ sortOrder: 0, activeVersionId: unchanged.id, status: "published" });
+  await navigate(admin, "Wróć do listy lekcji");
+  await admin.getByRole("combobox", { name: "Przedmiot", exact: true }).selectOption({ label: "Przyroda" });
+  await admin.getByRole("searchbox").fill(tag!);
+  await expect(admin.getByRole("rowheader")).toHaveText([otherTitle, lessonTitle]);
+  await expect(lessonRow(admin, otherTitle)).toContainText("Kolejność: 0");
   await manualSync(child);
   await ready(child, 2, 2);
   expect(downloads.slice(start)).toHaveLength(0);
@@ -416,6 +451,8 @@ async function exerciseOwnerAndChild(admin: Page, child: Page, excludedChild: Pa
   await child.reload();
   await ready(child, 2, 2);
   await openSubject(child);
+  await expect(titles).toHaveText([otherTitle, lessonTitle]);
+  expect(downloads.slice(start)).toHaveLength(0);
   const originalOffline = await openLesson(child, lessonTitle);
   await expectOriginalSource(child);
   await playFixture(originalOffline, touch);

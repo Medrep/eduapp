@@ -110,7 +110,16 @@ export function adminApi(session: Session) {
 
   return {
     subjects: async () => list(await request("subjects"), "subjects", isAdminSubject),
-    createSubject: async (input: SubjectInput) => item(await request("subjects", "POST", input), "subject", isAdminSubject),
+    createSubject: async (input: SubjectInput) => {
+      try {
+        return item(await request("subjects", "POST", input), "subject", isAdminSubject);
+      } catch (error) {
+        if (error instanceof AdminError && error.status === 409) {
+          throw new AdminError(409, "Ten identyfikator URL jest już zajęty. Wpisz inny.");
+        }
+        throw error;
+      }
+    },
     saveSubject: async (id: string, input: Partial<Pick<SubjectInput, "namePl" | "sortOrder">> & { archived?: boolean }) =>
       item(await request(`subjects/${id}`, "PATCH", input), "subject", isAdminSubject),
     lessons: async () => list(await request("lessons"), "lessons", isAdminLesson),

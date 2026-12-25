@@ -11,7 +11,7 @@ Migrations create strict FKs/CHECKs/unique indexes, RLS deny-by-default, and SQL
 | `admin_users` | `user_id uuid PK FK auth.users`, `active boolean default false`, `created_at` — owner seeded manually, not by email alone |
 | `families` | `id uuid PK`, `label text 1..80`, `enabled boolean default true`, timestamps; seed `Dom` |
 | `subjects` | `id uuid PK`, unique `slug a-z0-9- (2..50)`, `name_pl 1..60`, `sort_order int`, `archived_at nullable` |
-| `lessons` | `id`, `subject_id FK`, `title 1..120`, `description ≤500 nullable`, `grade 1..8 nullable`, `visibility selected\|all`, `status draft\|published\|unpublished`, `active_version_id nullable FK`, `published_at`, `deleted_at`, timestamps |
+| `lessons` | `id`, `subject_id FK`, `sort_order int ≥ 0`, `title 1..120`, `description ≤500 nullable`, `grade 1..8 nullable`, `visibility selected\|all`, `status draft\|published\|unpublished`, `active_version_id nullable FK`, `published_at`, `deleted_at`, timestamps |
 | `lesson_families` | composite PK `(lesson_id,family_id)`, both FKs; minimum one enabled family before publishing selected-visibility lesson |
 | `lesson_versions` | `id`, `lesson_id FK`, `version_number`, `storage_path UNIQUE`, `sha256 char(64)`, `size_bytes 1..20971520`, `validation_state`, `validation_report jsonb`, `created_by FK`, timestamps; unique `(lesson_id,version_number)` |
 | `pending_uploads` | `id`, `lesson_id`, `temp_storage_path UNIQUE`, `expected_sha256`, `expected_size_bytes`, `state issued\|uploaded\|finalized\|failed`, `expires_at`, `created_by`, timestamps |
@@ -78,8 +78,8 @@ All routes require active owner auth. JSON except signed Storage upload action. 
 | POST `/admin/v1/subjects` | `{namePl,slug,sortOrder}` | `201 {subject}` |
 | PATCH `/admin/v1/subjects/:id` | subset `namePl,sortOrder,archived` | `{subject}` |
 | GET `/admin/v1/lessons` | optional `subjectId,status,q` | `{lessons:[LessonAdmin]}` |
-| POST `/admin/v1/lessons` | `{title,description?,grade?,subjectId,visibility, familyIds}` | `201 {lesson}` draft |
-| PATCH `/admin/v1/lessons/:id` | editable metadata/visibility/familyIds, optimistic update token | `{lesson}` |
+| POST `/admin/v1/lessons` | `{title,description?,grade?,subjectId,sortOrder?,visibility, familyIds}` | `201 {lesson}` draft |
+| PATCH `/admin/v1/lessons/:id` | editable metadata including optional sortOrder/visibility/familyIds, optimistic update token | `{lesson}` |
 | POST `/admin/v1/lessons/:id/upload-init` | `{filename,sha256,sizeBytes,contentType:'text/html'}` | `{uploadId,uploadUrl,expiresAt}` |
 | POST `/admin/v1/lessons/:id/upload-finalize` | `{uploadId}` | `{version:{id,versionNumber,sha256,sizeBytes,validationReport}}` |
 | POST `/admin/v1/lessons/:id/publish` | `{versionId,expectedUpdatedAt}` | `{lesson}`; DB transaction |
@@ -113,6 +113,10 @@ Response:
 Pair atomically creates a single device and consumes the code. PWA context identity is a device record for auth purposes; a user may pair separately in a Safari tab and installed PWA if contexts do not share storage.
 
 ### `GET /device/v1/catalog` (device bearer required)
+
+Admin lesson responses expose `sortOrder` (0–2147483647). Creation and moves without a specified order append within the destination subject, normally in steps of ten. At the integer ceiling, automatic append returns conflict until the owner makes room. Other edits preserve omitted order. Published metadata edits advance the catalog revision without changing the version.
+
+The position in the v1 `lessons` array carries the family-visible order within each subject. The server orders by subject ID, ascending lesson order and UUID. Child filters without re-sorting and persists the array unchanged. This keeps strict legacy readers compatible and avoids exposing gaps from hidden lessons. Subject tiles keep their separate subject sort. Deploy the migration before Admin API, then update both apps. The existing device gateway passes through the ordered snapshot.
 
 Always return a **fully family-filtered 200 snapshot** for MVP. Do NOT use HTTP 304; response is small and independent of browser cache state.
 

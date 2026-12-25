@@ -12,8 +12,11 @@ export function LessonLibrary({ lessons, subjects, families, busy, visible, edit
   const [status, setStatus] = useState("");
   const [sort, setSort] = useState("recent");
   const search = query.trim().toLocaleLowerCase("pl");
+  const subjectRanks = new Map(subjects.map((item, index) => [item.id, index]));
   const rows = lessons.filter(item => (!subject || item.subjectId === subject) && (!status || item.status === status) &&
     item.title.toLocaleLowerCase("pl").includes(search)).sort((a, b) =>
+      sort === "order" ? (subjectRanks.get(a.subjectId) ?? -1) - (subjectRanks.get(b.subjectId) ?? -1) ||
+        (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.id.localeCompare(b.id) :
       (sort === "recent" ? Date.parse(b.updatedAt) - Date.parse(a.updatedAt) : 0) ||
       a.title.localeCompare(b.title, "pl") || a.id.localeCompare(b.id));
   const subjectNames = new Map(subjects.map(entry => [entry.id, entry.namePl]));
@@ -28,7 +31,10 @@ export function LessonLibrary({ lessons, subjects, families, busy, visible, edit
       <label className="search-field"><span className="sr-only">Szukaj lekcji</span><Icon name="search" />
         <input type="search" placeholder="Szukaj lekcji" value={query} onChange={event => setQuery(event.target.value)} />
       </label>
-      <label><select aria-label="Przedmiot" value={subject} onChange={event => setSubject(event.target.value)}>
+      <label><select aria-label="Przedmiot" value={subject} onChange={event => {
+        setSubject(event.target.value);
+        setSort(event.target.value ? "order" : "recent");
+      }}>
         <option value="">Wszystkie przedmioty</option>
         {subjects.map(item => <option key={item.id} value={item.id}>{item.namePl}</option>)}
       </select></label>
@@ -37,7 +43,7 @@ export function LessonLibrary({ lessons, subjects, families, busy, visible, edit
         {Object.entries(lessonStatus).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
       <label><select aria-label="Sortowanie" value={sort} onChange={event => setSort(event.target.value)}>
-        <option value="recent">Najnowsze zmiany</option><option value="title">Tytuł A–Z</option>
+        <option value="order">Kolejność</option><option value="recent">Najnowsze zmiany</option><option value="title">Tytuł A–Z</option>
       </select></label>
     </div>
     <p className="library-count" role="status">Liczba lekcji: {rows.length}</p>
@@ -48,7 +54,9 @@ export function LessonLibrary({ lessons, subjects, families, busy, visible, edit
       </tr></thead>
       <tbody role="rowgroup">{rows.map(item => <tr role="row" key={item.id}>
         <th scope="row" role="rowheader" className="lesson-cell-title"><h3>{item.title}</h3></th>
-        <td role="cell" className="lesson-cell-subject">{subjectNames.get(item.subjectId) ?? "Przedmiot niedostępny"}</td>
+        <td role="cell" className="lesson-cell-subject">{subjectNames.get(item.subjectId) ?? "Przedmiot niedostępny"}
+          {item.sortOrder !== undefined && <div>Kolejność: {item.sortOrder}</div>}
+        </td>
         <td role="cell" className="lesson-cell-grade"><span className="only-narrow">Klasa </span>{item.grade ?? "—"}</td>
         <td role="cell" className="lesson-cell-status"><span className={`badge ${item.status}`}>{lessonStatus[item.status]}</span></td>
         <td role="cell" className="lesson-cell-version"><span className="only-narrow">Aktywna wersja: </span>

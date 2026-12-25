@@ -6,7 +6,7 @@ export type Family = { id: string; label: string; enabled: boolean; createdAt: s
 export type Device = { id: string; familyId: string; label: string; lastSeenAt: string | null; revokedAt: string | null };
 export type Visibility = "selected" | "all";
 export type LessonInput = {
-  subjectId: string; title: string; description: string | null; grade: number | null;
+  subjectId: string; sortOrder?: number; title: string; description: string | null; grade: number | null;
   visibility: Visibility; familyIds: string[];
 };
 export type AdminLesson = LessonInput & {
@@ -39,7 +39,9 @@ export function isDevice(value: unknown): value is Device {
 }
 
 export function isAdminLesson(value: unknown): value is AdminLesson {
-  return record(value) && uuid(value.id) && uuid(value.subjectId) && boundedText(value.title, 120) &&
+  return record(value) && uuid(value.id) && uuid(value.subjectId) &&
+    (value.sortOrder === undefined || (typeof value.sortOrder === "number" && Number.isInteger(value.sortOrder) &&
+      value.sortOrder >= 0 && value.sortOrder <= 2147483647)) && boundedText(value.title, 120) &&
     (value.description === null || (typeof value.description === "string" && value.description.length <= 500)) &&
     (value.grade === null || (typeof value.grade === "number" && Number.isInteger(value.grade) && value.grade >= 1 && value.grade <= 8)) &&
     (value.visibility === "selected" || value.visibility === "all") &&
