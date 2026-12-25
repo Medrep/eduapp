@@ -96,3 +96,9 @@ Automation:
 8. `requirements.md`: each FR/NFR/AT/SEC → implementation path → test → PASS/FAIL/NOT RUN with links.
 
 **Every failed, skipped or unrun mandatory P0 must be a release blocker.** No unsupported claim of device test, secure isolation or completed product.
+
+### Learning Analytics v1.0
+
+Run pnpm test:unit, typecheck, lint, test:integration and build. For the before/after worker check build Child from a6a7ae72a47f414b2154b1a8312f7d86b3ea707c without backend variables, then supply its absolute dist path via MOJA_CHILD_BASELINE to pnpm test:browser. Verify concurrent old and new shells, offline browser restart with interrupted visit, rollback, quota/blocked upgrades, failed mount and replay while a newer checkpoint exists. Run the Admin UX suite at tests/s5/ux.config.ts.
+
+On the disposable local stack only, run schema-audit.sql, schema.sql, node --test supabase/tests/analytics.test.mjs, lesson-order.test.mjs and admin-upload-recovery.test.mjs separately. Run node tests/s4/run.mjs local chromium. Require three visits, 15 visible seconds, 30 hidden seconds excluded, duplicate submission without inflation, filtering, 5-second average, original fixture, no extra lesson downloads and unchanged authorization. Verify Warsaw calendar boundaries, collisions, grants, revocation, unpublication, rollback and monotonic merge. Virtual lifecycle checks cannot prove physical lock behavior.

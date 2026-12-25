@@ -1,3 +1,4 @@
+import { isReport } from "../../../packages/contracts/src/usage.ts";
 import {
   isAdminLesson, isAdminSubject, isAdminVersion, isDevice, isFamily, isPairingCode,
   type AdminLesson, type AdminVersion, type LessonInput, type SubjectInput,
@@ -109,6 +110,7 @@ export function adminApi(session: Session) {
   }
 
   return {
+    usage: async (path: string) => read(await request("analytics/" + path), isReport),
     pendingUpload: (lessonId: string) => pendingUpload(origin, session.userId, lessonId),
     discardUpload: (upload: Upload) => {
       if (upload.ownerId !== session.userId || upload.backendOrigin !== origin) throw new AdminError(403);

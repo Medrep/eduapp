@@ -56,3 +56,17 @@ export const grantDescriptor = z.strictObject({
   sha256,
   sizeBytes: bytes,
 });
+
+export const sessionBatch = z.strictObject({
+  sessions: z.array(z.strictObject({
+    sessionId: uuid, lessonId: uuid, versionId: uuid, startedAt: z.iso.datetime({ precision: 3 }),
+    activeMs: z.number().int().min(0).max(86400000), ended: z.boolean(),
+  })).min(1).max(25).refine(items => new Set(items.map(item => item.sessionId)).size === items.length),
+});
+export const usageQuery = z.strictObject({
+  familyId: uuid.optional(), deviceId: uuid.optional(), subjectId: uuid.optional(),
+  period: z.enum(["all", "7", "30"]).optional(),
+});
+export const historyQuery = usageQuery.extend({
+  page: z.string().regex(/^[1-9][0-9]{0,5}$/).optional(),
+});

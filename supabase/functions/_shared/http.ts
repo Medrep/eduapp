@@ -102,6 +102,7 @@ const allowHeaders = new Set(["authorization", "content-type", "apikey", "x-clie
 const allowedMethods = new Set(["GET", "POST", "PATCH"]);
 const endpoints: Record<GatewayKind, [string, RegExp, string][]> = {
   admin: [
+    ["GET", /^analytics\/(summary|activity|lessons\/[^/]+)$/, "analytics.report"],
     ["GET", /^subjects$/, "subjects.list"],
     ["POST", /^subjects$/, "subjects.create"],
     ["PATCH", /^subjects\/[^/]+$/, "subjects.update"],
@@ -121,6 +122,7 @@ const endpoints: Record<GatewayKind, [string, RegExp, string][]> = {
     ["POST", /^devices\/[^/]+\/revoke$/, "devices.revoke"],
   ],
   device: [
+    ["POST", /^analytics\/sessions$/, "analytics.submit"],
     ["POST", /^pair$/, "pair"],
     ["GET", /^catalog$/, "catalog"],
     ["POST", /^download-url$/, "download-url"],

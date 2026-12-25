@@ -32,7 +32,7 @@ The browser can isolate lesson JavaScript from the trusted app and block most re
 
 **SEC-07 — Upload and integrity.** Validate bytes from private staged object on server (UTF-8, actual size ≤20 MiB, digest, self-contained contract). Immutable file paths, no overwrite. Child validates signed download host/protocol, exact hash/size and active authorized version before IDB atomic installation. No arbitrary URL fetcher or unauthorized viewer file path.
 
-**SEC-08 — Privacy.** No child name, school, location, profile, cloud quiz score, analytics or marketing SDK. Device/family labels and optional local last-opened timestamp only. Document storage persistence limitations, how to reset, what admin sees, and family-level visibility.
+**SEC-08 — Privacy.** No child name, school, location, profile, cloud quiz score, tracking SDK, fingerprinting or marketing. In addition to device/family labels and optional local last-opened time, ADR-LA-01 permits only first-party paired-device lesson visits. Treat visit records and aggregates as private. No interaction traces, screen capture, slides, answers or external browsing data. Only the active owner can read reports. Never put payloads or filters in application logs. Document storage persistence limitations, how to reset, what admin sees, and family-level visibility.
 
 **SEC-09 — Operations.** RLS and cross-family negative tests; request size limits; token-safe structured logs; Postgres metadata and Storage backup schedule; production/dev environment separation; dependency pinning; secure static asset headers; cleanup of stale uploads. Never automatically delete rollback-eligible server versions.
 

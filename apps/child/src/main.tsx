@@ -1,3 +1,4 @@
+import { observeUsage, startVisit } from "./usage.ts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { ProofFrame } from "../../../scripts/proof-frame.tsx";
@@ -36,6 +37,11 @@ function Viewer({
   selection: ViewerSelection; eligible: () => boolean; close: () => void; unavailable: () => void;
 }) {
   const { lesson, versionId } = selection;
+  const finish = useRef<(() => void) | undefined>(undefined);
+  const opened = useCallback(() => {
+    finish.current ??= startVisit(selection.generation, lesson.id, versionId);
+  }, [selection.generation, lesson.id, versionId]);
+  useEffect(() => () => { finish.current?.(); finish.current = undefined; }, []);
   const [lease] = useState(() => crypto.randomUUID());
   const active = useRef<ReturnType<typeof holdViewerLease> | undefined>(undefined);
   useEffect(() => {
@@ -67,7 +73,7 @@ function Viewer({
       <span className="viewer-divider" aria-hidden="true" />
       <h1>{lesson.title}</h1>
     </header>
-    <ProofFrame title={lesson.title} read={read} onUnavailable={unavailable} isEligible={eligible} confirmEligibility={confirm} />
+    <ProofFrame onOpened={opened} title={lesson.title} read={read} onUnavailable={unavailable} isEligible={eligible} confirmEligibility={confirm} />
   </section>;
 }
 
@@ -94,6 +100,7 @@ function LessonLibrary() {
   const panelOpener = useRef("");
   const catalog = library?.catalog;
   const generation = library?.device?.generation;
+  useEffect(() => observeUsage(generation), [generation]);
   const viewerReady = offlineShell || (import.meta.env.DEV && worker === "ready");
 
   useEffect(() => observeWorker(setWorker), []);

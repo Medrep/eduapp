@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 
 // Outline paths from the approved Admin v1.0 icon set.
 const paths = {
+  chart: "M3 3V21H21 M8 16V12 M13 16V5 M18 16V9",
   book: "M3 4H9Q12 4 12 7V20Q9 17 3 18Z M21 4H15Q12 4 12 7V20Q15 17 21 18Z",
   grid: "M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z",
   users: "M3 21V18Q3 14 9 14Q15 14 15 18V21 M16 14Q21 14 21 18V21 M9 11A4 4 0 1 0 9 3A4 4 0 1 0 9 11 M17 4Q22 7 17 11",

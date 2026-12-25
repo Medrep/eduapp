@@ -74,3 +74,9 @@ Avoid a second backend/cron platform solely for minor cleanup; start with suppor
 - [ ] Browser storage eviction, token security and iframe navigation limitations disclosed.
 - [ ] Owner instructions for pair/update/revoke/rollback and backup/recovery written.
 - [ ] Rollback of SW/static assets and Supabase schema rehearsed.
+
+### Private lesson usage rollout
+
+After separate approval, back up the database, apply 20261226090000_lesson_sessions.sql, verify RLS/grants and unchanged catalog, then deploy Device and Admin gateways and finally the Git-backed apps. Test with disposable data and check zero extra HTML requests. Older clients operate without submitting visits. For rollback restore previous apps first and leave the additive schema and private rows intact. Do not clear browser data or invalidate existing pairing. New Admin displays unavailable statistics when the endpoint fails. Check generic endpoint statuses, not payloads. Treat the DB, backups and any diagnostics as private.
+
+Review retention and storage after 12 months. No automated server purging or scheduled deletion is authorized. Deactivating devices stops ingestion without removing historical records. A device reset discards local pending data where possible. Do not promise recovery of unsent data after browser eviction.

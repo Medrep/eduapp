@@ -1195,3 +1195,167 @@ test("AT-05 rejects signed grants outside the exact local immutable download add
   await ready(page, 1, 1);
   expect(mock.downloads.get(item.meta.version.id)).toBe(1);
 });
+
+for (const fault of ["future schema", "blocked upgrade", "quota", "network"]) {
+  test("Analytics isolation: " + fault, async ({ page, context }) => {
+    const item = lesson(1, 1);
+    const mock = new DeviceFixture(item);
+    await mock.serve(page);
+    await page.goto(origin);
+    await page.evaluate(async mode => {
+      if (mode === "quota") {
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function(value, key) {
+          if (this.name === "pending") throw new DOMException("Test", "QuotaExceededError");
+          return put.call(this, value, key);
+        };
+      }
+      if (mode === "blocked upgrade" || mode === "future schema") {
+        await new Promise<void>(resolve => {
+          const open = indexedDB.open("mojanauka-usage", mode === "future schema" ? 2 : 1);
+          open.onupgradeneeded = () => open.result.createObjectStore("pending", { keyPath: "sessionId" });
+          open.onsuccess = () => {
+            if (mode === "future schema") { open.result.close(); resolve(); return; }
+            const upgrade = indexedDB.open("mojanauka-usage", 2);
+            upgrade.onblocked = () => resolve();
+          };
+        });
+      }
+    }, fault);
+    let attempts = 0;
+    await page.route("**/analytics/sessions", route => { attempts++; return route.fulfill({ status: 503 }); });
+    await pair(page);
+    await ready(page, 1, 1);
+    await openSubject(page);
+    await openLesson(page, "Lekcja 1", "Lekcja 1, wersja 1");
+    await returnToLibrary(page);
+    if (fault === "network") await expect.poll(() => attempts).toBe(1);
+    await sync(page);
+    await ready(page, 1, 1);
+    await context.setOffline(true);
+    await openLesson(page, "Lekcja 1", "Lekcja 1, wersja 1");
+    expect(mock.downloads.get(item.meta.version.id)).toBe(1);
+  });
+}
+
+test("Analytics: failed viewer opening produces no pending visit", async ({ page, context }) => {
+  const item = lesson(1, 1);
+  const mock = new DeviceFixture(item);
+  await mock.serve(page);
+  await page.goto(origin);
+  await pair(page);
+  await ready(page, 1, 1);
+  await waitIdle(page);
+  await context.setOffline(true);
+  await openSubject(page);
+  await deleteStoreKey(page, "lessonBytes", [item.meta.id, item.meta.version.id]);
+  await row(page, "Lekcja 1").getByRole("button", { name: "Otwórz lekcję" }).click();
+  await expect(page.getByText("Nie udało się bezpiecznie otworzyć lekcji.")).toBeVisible();
+  expect(await page.evaluate(async () => new Promise<number>(resolve => {
+    const open = indexedDB.open("mojanauka-usage");
+    open.onsuccess = () => {
+      const db = open.result;
+      if (!db.objectStoreNames.contains("pending")) { db.close(); resolve(0); return; }
+      const count = db.transaction("pending").objectStore("pending").count();
+      count.onsuccess = () => { db.close(); resolve(count.result); };
+    };
+  }))).toBe(0);
+});
+
+test("Analytics: delayed receipt cannot erase a newer checkpoint, stale pairing and expired rows never leave", async ({ page }) => {
+  const mock = new DeviceFixture(lesson(1,1));
+  await mock.serve(page);
+  await page.goto(origin);
+  await pair(page);
+  await ready(page, 1, 1);
+  await waitIdle(page);
+  const waiting = deferred();
+  const batches: { activeMs: number; ended: boolean }[][] = [];
+  await page.route("**/analytics/sessions", async route => {
+    const { sessions } = route.request().postDataJSON();
+    batches.push(sessions);
+    if (batches.length === 1) await waiting.wait;
+    await route.fulfill({ json: { processed: sessions.length, accepted: sessions.map((s: { sessionId: string }) => s.sessionId) } });
+  });
+  await openSubject(page);
+  await openLesson(page, "Lekcja 1", "Lekcja 1, wersja 1");
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => batches.length).toBe(1);
+  await returnToLibrary(page);
+  await page.evaluate(() => new Promise<void>(resolve => {
+    const req = indexedDB.open("mojanauka-usage");
+    req.onsuccess = () => {
+      const db = req.result;
+      const store = db.transaction("pending","readwrite").objectStore("pending");
+      const rows = store.getAll();
+      rows.onsuccess = () => {
+        const first = rows.result[0];
+        store.put({ ...first, sessionId: crypto.randomUUID(), generation: crypto.randomUUID() });
+        store.put({ ...first, sessionId: crypto.randomUUID(), startedAt: "2001-01-01T00:00:00.000Z" });
+      };
+      store.transaction.oncomplete = () => { db.close(); resolve(); };
+    };
+  }));
+  waiting.release();
+  await expect.poll(() => batches.length, { timeout: 8000 }).toBe(2);
+  expect(batches.map(batch => batch.map(s => s.ended))).toEqual([[false],[true]]);
+  expect(batches[1]![0]).not.toHaveProperty("generation");
+  expect(mock.downloads.size).toBe(1);
+});
+
+test("Analytics: bounded offline eviction, 25-item batches and six backoff retries", async ({ page, context }) => {
+  const mock = new DeviceFixture(lesson(1,1));
+  await mock.serve(page);
+  await page.clock.install();
+  await page.goto(origin);
+  await pair(page);
+  await ready(page, 1, 1);
+  await waitIdle(page);
+  await context.setOffline(true);
+  await openSubject(page);
+  await openLesson(page, "Lekcja 1", "Lekcja 1, wersja 1");
+  await returnToLibrary(page);
+  const counts = () => page.evaluate(() => new Promise<number[]>(resolve => {
+    const req = indexedDB.open("mojanauka-usage");
+    req.onsuccess = () => {
+      const db = req.result;
+      const read = db.transaction("pending").objectStore("pending").getAll();
+      read.onsuccess = () => {
+        resolve([read.result.length, read.result.filter(row => row.ended).length]);
+        db.close();
+      };
+    };
+  }));
+  await expect.poll(counts).toEqual([1, 1]);
+  await page.evaluate(() => new Promise<void>(resolve => {
+    const req = indexedDB.open("mojanauka-usage");
+    req.onsuccess = () => {
+      const db = req.result;
+      const store = db.transaction("pending", "readwrite").objectStore("pending");
+      const read = store.getAll();
+      read.onsuccess = () => {
+        for (let i = 1; i < 500; i++) store.put({ ...read.result[0], sessionId: crypto.randomUUID(),
+          ended: i !== 499, startedAt: new Date(Date.now() - i * 1000).toISOString() });
+      };
+      store.transaction.oncomplete = () => { db.close(); resolve(); };
+    };
+  }));
+  expect(await counts()).toEqual([500, 499]);
+  await openLesson(page, "Lekcja 1", "Lekcja 1, wersja 1");
+  await returnToLibrary(page);
+  await expect.poll(counts).toEqual([500, 500]);
+  const sizes: number[] = [];
+  await page.route("**/analytics/sessions", async route => {
+    sizes.push(route.request().postDataJSON().sessions.length);
+    await route.fulfill({ status: 503 });
+  });
+  await context.setOffline(false);
+  await expect.poll(() => sizes.length).toBe(1);
+  for (const [i, delay] of [10,20,40,80,160,300].entries()) {
+    await page.clock.fastForward((delay + 1) * 1000);
+    await expect.poll(() => sizes.length).toBe(i + 2);
+  }
+  await page.clock.fastForward(600_000);
+  expect(await counts()).toEqual([500, 500]);
+  expect(sizes).toEqual(Array(7).fill(25));
+});

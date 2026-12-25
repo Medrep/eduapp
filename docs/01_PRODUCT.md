@@ -78,6 +78,12 @@ Publishing defaults to selected families with owner `Dom` preselected; explicit 
 - Target primary: Android tablets around 7–13 inches, Chrome installed PWA; secondary: iPad/iPhone Safari Home Screen Web App and regular desktop browser.
 - Minimum responsive width: 360 CSS px. Touch targets ≥44×44 CSS px; prefer 48×48.
 - 100 real lesson files and 1,000 manifest entries in performance tests; typical ≤2 MiB/lesson, hard cap 20 MiB.
-- No tracking/ads/remote fonts. No push, audio/video input, camera or location permission.
+- No tracking beyond the limited first-party lesson visits in ADR-LA-01. No ads or remote fonts. No push, audio/video input, camera or location permission.
 - Fully offline viewing is only promised for **verified locally installed lessons and a present PWA shell**; browser data eviction, user clearing site data or changing installation contexts can require internet and re-pairing.
 - iOS uses the same PWA, not a new Swift application. Direct ChatGPT publishing and quiz scores may be reconsidered only through future ADRs.
+
+### Learning Analytics v1.0
+
+The owner can review lesson visits by paired device and family. The Child settings explain the collection in Polish. A visit starts when the verified, authorized viewer loads its inner frame. Downloads, failed mounts and Admin previews are excluded. Closing and reopening counts again. Backgrounding, rotation and rereading in the same visit do not. No inactivity timer or observation of lesson interactions is permitted.
+
+The lesson list shows Wyświetlenia and Czas nauki, including zeroes after a successful empty response. Statistics have their own family, device and period filters and do not change catalog visibility. Details show average, last opening and history. Aktywność defaults to seven calendar days and adds subject filtering. Times are approximate visible usage on a device. They cannot establish who was present or what anyone learned.

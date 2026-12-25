@@ -1,4 +1,4 @@
-import { downloadRequest, grantDescriptor, pairRequest } from "../_shared/contracts.ts";
+import { downloadRequest, grantDescriptor, pairRequest, sessionBatch } from "../_shared/contracts.ts";
 import { codeHash, deviceHash, ingressPeer, peerHash, randomDeviceToken } from "../_shared/credentials.ts";
 import { ApiError, bearer, data, gateway, readBody, validated } from "../_shared/http.ts";
 import { type Row, rpc, signDownload } from "../_shared/supabase.ts";
@@ -22,6 +22,10 @@ Deno.serve(gateway("device", async (request, path, query, peer) => {
   }
 
   const token = await deviceHash(bearer(request));
+  if (request.method === "POST" && path === "analytics/sessions") {
+    const { sessions } = await readBody(request, sessionBatch);
+    return data(await rpc("mn_record_sessions", { p_hash: token, p_batch: sessions }));
+  }
   if (request.method === "GET" && path === "catalog") {
     const catalog = await rpc("mn_authorized_catalog", { p_hash: token });
     return data(catalog);

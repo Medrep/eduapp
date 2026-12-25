@@ -28,12 +28,15 @@ async function startVersionedShell(role: ViewerRole, installFault?: WrapperFault
   const dist = fileURLToPath(new URL(`apps/${role}/dist/`, project));
   const wrapper = buildViewerWrapper(role);
   const files = new Map<string, Buffer>();
-  for (const item of await readdir(dist, { recursive: true, withFileTypes: true })) {
-    if (item.isFile()) {
-      const file = join(item.parentPath, item.name);
-      files.set(`/${relative(dist, file)}`, await readFile(file));
+  async function loadBuild(dist: string) {
+    for (const item of await readdir(dist, { recursive: true, withFileTypes: true })) {
+      if (item.isFile()) {
+        const file = join(item.parentPath, item.name);
+        files.set(`/${relative(dist, file)}`, await readFile(file));
+      }
     }
   }
+  await loadBuild(dist);
   const originalWorker = files.get("/sw.js")?.toString();
   if (!originalWorker) throw new Error("Build the apps first.");
   const revision = originalWorker.match(/\b[a-f0-9]{24}\b/)?.[0];
@@ -127,6 +130,10 @@ async function startVersionedShell(role: ViewerRole, installFault?: WrapperFault
   const prefix = role === "child" ? "mojanauka-shell-" : "mojanauka-preview-shell-";
   return {
     origin: `http://127.0.0.1:${address.port}`,
+    async serveBuild(path: string) {
+      await loadBuild(path);
+      files.set("/candidate.html", files.get("/index.html")!);
+    },
     currentCache: `${prefix}${revision}`,
     nextCache: `${prefix}${nextRevision}`,
     upgrade(nextFault?: WrapperFault) { upgraded = true; fault = nextFault; },
@@ -578,3 +585,76 @@ test("F5 cold child restart gives inert recovery when cached HTML has lost its e
     await rm(profile, { recursive: true, force: true });
   }
 });
+
+test("Analytics: real baseline worker update, offline checkpoint across restart and shell rollback",
+  async ({ playwright, browserName }, testInfo) => {
+    const baseline = process.env.MOJA_CHILD_BASELINE;
+    test.skip(!baseline, "Provide the baseline Child dist directory for upgrade verification");
+    test.setTimeout(60_000);
+    const server = await startVersionedShell("child", undefined, false, true);
+    const profile = await mkdtemp(join(tmpdir(), "usage-upgrade-"));
+    const launch = () => playwright[browserName].launchPersistentContext(profile, profileOptions(testInfo));
+    let context = await launch();
+    async function pending(page: Page) {
+      return page.evaluate(async () => new Promise<number[]>((resolve, reject) => {
+        const open = indexedDB.open("mojanauka-usage");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const request = db.transaction("pending").objectStore("pending").getAll();
+          request.onsuccess = () => { resolve(request.result.map(row => row.activeMs)); db.close(); };
+        };
+      }));
+    }
+    try {
+      await server.serveBuild(baseline!);
+      const old = await context.newPage();
+      await old.goto(server.origin);
+      await old.getByLabel("Kod połączenia").fill("ABCDE-FG234");
+      await old.getByRole("button", { name: "Połącz urządzenie" }).click();
+      await expect(old.getByText("Dostępne offline: 2 z 2")).toBeVisible();
+      const installed = server.contentHits();
+      await showChild(old);
+      await server.serveBuild(fileURLToPath(new URL("apps/child/dist/", project)));
+      const next = await context.newPage();
+      await next.goto(server.origin + "/candidate.html");
+      await next.evaluate(async () => (await navigator.serviceWorker.ready).update());
+      await expect.poll(() => next.evaluate(async () => (await navigator.serviceWorker.ready).waiting?.state)).toBe("installed");
+      await expect(next.getByText("Dostępne offline: 2 z 2")).toBeVisible();
+      await showChild(next);
+      await exactSource(old);
+      await exactSource(next);
+      await expect.poll(() => pending(next)).toEqual([0]);
+      await next.evaluate(() => {
+        const later = performance.now() + 16000;
+        Object.defineProperty(performance, "now", { value: () => later });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await expect.poll(async () => (await pending(next))[0]).toBeGreaterThanOrEqual(16000);
+      const saved = await pending(next);
+      await old.close();
+      await next.close();
+      const fresh = await context.newPage();
+      await fresh.goto(server.origin);
+      await expect.poll(() => fresh.evaluate(async () => (await navigator.serviceWorker.ready).waiting === null)).toBe(true);
+      await context.close();
+      context = await launch();
+      await context.setOffline(true);
+      const offline = await context.newPage();
+      await offline.goto(server.origin);
+      await expect(offline.getByText("Dostępne offline: 2 z 2")).toBeVisible();
+      expect(await pending(offline)).toEqual(saved);
+      await showChild(offline);
+      await exactSource(offline);
+      await expect.poll(async () => (await pending(offline)).length).toBe(2);
+      await server.serveBuild(baseline!);
+      await context.setOffline(false);
+      const rollback = await context.newPage();
+      await rollback.goto(server.origin + "/candidate.html");
+      await expect(rollback.getByText("Dostępne offline: 2 z 2")).toBeVisible();
+      await showChild(rollback);
+      await exactSource(rollback);
+      expect(server.contentHits()).toBe(installed);
+      console.log(JSON.stringify({ oldAndNewTabs: true, checkpointRestored: saved, rollbackShell: true, extraDownloads: 0 }));
+    } finally { await context.close(); await server.stop(); await rm(profile, { recursive: true, force: true }); }
+  });

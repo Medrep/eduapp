@@ -1,3 +1,4 @@
+import { verifyUsage } from "./analytics.ts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { devices, expect, test, type BrowserContext, type Page, type Response } from "@playwright/test";
@@ -433,6 +434,10 @@ async function exerciseOwnerAndChild(admin: Page, child: Page, excludedChild: Pa
   const titles = child.locator(".lesson-card h2");
   await openSubject(child);
   await expect(titles).toHaveText([lessonTitle, otherTitle]);
+  if (!staging) {
+    await verifyUsage(admin, child, lessonTitle, familyId, authorized.identity.deviceId);
+    expect(downloads).toHaveLength(2);
+  }
   await navigate(child, "Wróć do przedmiotów");
   let start = downloads.length;
   await selectLesson(admin, otherTitle);

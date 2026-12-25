@@ -23,10 +23,11 @@ function waitForLoad(frame: HTMLIFrameElement, parent: HTMLElement, signal: Abor
 }
 
 export function ProofFrame({
-  title, read, onUnavailable, isEligible, confirmEligibility,
+  title, read, onOpened, onUnavailable, isEligible, confirmEligibility,
 }: {
   title: string;
   read: () => Promise<Blob | undefined>;
+  onOpened?: () => void;
   onUnavailable: () => void;
   isEligible?: () => boolean;
   confirmEligibility?: () => Promise<boolean>;
@@ -82,6 +83,9 @@ export function ProofFrame({
       inner.referrerPolicy = "no-referrer";
       inner.allow = deniedFeatures;
       inner.srcdoc = html;
+      if (onOpened) inner.addEventListener("load", () => {
+        if (!disposed && !signal.aborted && inner.isConnected && (!isEligible || isEligible())) onOpened();
+      }, { once: true, signal });
       target.body.append(inner);
     }
 
@@ -100,7 +104,7 @@ export function ProofFrame({
       window.clearTimeout(timeout);
       parent.replaceChildren();
     };
-  }, [confirmEligibility, isEligible, onUnavailable, read, title]);
+  }, [confirmEligibility, isEligible, onOpened, onUnavailable, read, title]);
 
   return <div ref={root} />;
 }

@@ -1,12 +1,18 @@
 import { useState } from "react";
-import type { AdminLesson, AdminSubject, Family } from "../../../packages/contracts/src/admin.ts";
+import { duration, explanation, LessonStats, useUsage, type UsageProps } from "./activity.tsx";
 import { Icon } from "./admin-ui.tsx";
 import { lessonStatus } from "./owner-forms.tsx";
 
-export function LessonLibrary({ lessons, subjects, families, busy, visible, edit, create }: {
-  lessons: AdminLesson[]; subjects: AdminSubject[]; families: Family[]; busy: boolean; visible: boolean;
+export function LessonLibrary(props: UsageProps & {
+  busy: boolean; visible: boolean;
   edit: (id: string) => void; create: () => void;
 }) {
+  const { lessons, subjects, families, busy, visible, edit, create } = props;
+  const [detail, selectDetail] = useState("");
+  const [page, changePage] = useState(1);
+  const selected = lessons.find(l => l.id === detail);
+  const { report, controls } = useUsage(props, selected ? "lessons/" + selected.id : "summary", page, visible);
+  const stats = new Map(report?.lessons.map(l => [l.lessonId, l]));
   const [query, setQuery] = useState("");
   const [subject, setSubject] = useState("");
   const [status, setStatus] = useState("");
@@ -17,11 +23,21 @@ export function LessonLibrary({ lessons, subjects, families, busy, visible, edit
     item.title.toLocaleLowerCase("pl").includes(search)).sort((a, b) =>
       sort === "order" ? (subjectRanks.get(a.subjectId) ?? -1) - (subjectRanks.get(b.subjectId) ?? -1) ||
         (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.id.localeCompare(b.id) :
+      (sort === "views" || sort === "activeMs" ? (stats.get(b.id)?.[sort] ?? 0) - (stats.get(a.id)?.[sort] ?? 0) : 0) ||
       (sort === "recent" ? Date.parse(b.updatedAt) - Date.parse(a.updatedAt) : 0) ||
       a.title.localeCompare(b.title, "pl") || a.id.localeCompare(b.id));
   const subjectNames = new Map(subjects.map(entry => [entry.id, entry.namePl]));
   const filtered = Boolean(search || subject || status);
 
+  const filters = <div onChange={() => changePage(1)}>{controls}</div>;
+  if (selected) return <section>
+    <div className="page-heading"><div><h2 id="admin-view-heading" tabIndex={-1}>Statystyki: {selected.title}</h2>
+      {explanation}</div>
+      <button onClick={() => { selectDetail(""); changePage(1); }}>Wróć do lekcji</button>
+    </div>
+    {filters}
+    {report && <LessonStats report={report} page={page} change={changePage} />}
+  </section>;
   return <section>
     <div className="page-heading library-heading">
       <div><h2 id={visible ? "admin-view-heading" : undefined} tabIndex={-1}>Lekcje</h2><p>Zarządzaj materiałami dostępnymi dla dzieci.</p></div>
@@ -43,14 +59,16 @@ export function LessonLibrary({ lessons, subjects, families, busy, visible, edit
         {Object.entries(lessonStatus).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
       <label><select aria-label="Sortowanie" value={sort} onChange={event => setSort(event.target.value)}>
+        <option value="views">Najwięcej wyświetleń</option><option value="activeMs">Najdłuższy czas nauki</option>
         <option value="order">Kolejność</option><option value="recent">Najnowsze zmiany</option><option value="title">Tytuł A–Z</option>
       </select></label>
     </div>
+    {filters}
     <p className="library-count" role="status">Liczba lekcji: {rows.length}</p>
     {rows.length > 0 ? <table className="lesson-table" aria-label="Biblioteka lekcji" role="table">
       <thead role="rowgroup"><tr role="row">
-        {["Tytuł", "Przedmiot", "Klasa", "Status", "Aktywna wersja", "Rodziny", "Działania"].map((label,index) =>
-          <th scope="col" role="columnheader" key={label}>{index < 6 ? label : <span className="sr-only">{label}</span>}</th>)}
+        {["Tytuł", "Przedmiot", "Klasa", "Status", "Aktywna wersja", "Rodziny", "Wyświetlenia", "Czas nauki", "Działania"].map((label,index) =>
+          <th scope="col" role="columnheader" key={label}>{index < 8 ? label : <span className="sr-only">{label}</span>}</th>)}
       </tr></thead>
       <tbody role="rowgroup">{rows.map(item => <tr role="row" key={item.id}>
         <th scope="row" role="rowheader" className="lesson-cell-title"><h3>{item.title}</h3></th>
@@ -66,8 +84,14 @@ export function LessonLibrary({ lessons, subjects, families, busy, visible, edit
           {item.visibility === "all" ? "Wszystkie rodziny" : families.filter(family => item.familyIds.includes(family.id))
             .map(family => family.label).join(", ") || "Brak przypisanych rodzin"}
         </td>
+        <td role="cell" className="usage-views"><span className="only-narrow">Wyświetlenia: </span>
+          {report ? stats.get(item.id)?.views ?? 0 : "—"}</td>
+        <td role="cell" className="usage-time"><span className="only-narrow">Czas nauki: </span>
+          {report ? duration(stats.get(item.id)?.activeMs ?? 0) : "—"}</td>
         <td role="cell" className="lesson-cell-action"><button type="button" aria-label={`Edytuj lekcję: ${item.title}`} disabled={busy}
-          onClick={() => edit(item.id)}>Edytuj</button></td>
+          onClick={() => edit(item.id)}>Edytuj</button>
+          <button type="button" className="quiet" aria-label={`Statystyki: ${item.title}`} disabled={busy}
+            onClick={() => selectDetail(item.id)}>Statystyki</button></td>
       </tr>)}</tbody>
     </table> : <div className="panel empty-state">
       <h3>{filtered ? "Nie ma lekcji pasujących do wyszukiwania." : "Nie ma jeszcze lekcji."}</h3>

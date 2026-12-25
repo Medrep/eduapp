@@ -103,3 +103,10 @@ export async function fetchLesson(identity: Identity, lesson: Lesson, signal: Ab
   if (!blob) throw new SyncError("integrity", true);
   return blob;
 }
+
+export async function submitSessions(identity: Identity, sessions: object[]) {
+  const result = await request("/device/v1/analytics/sessions", new AbortController().signal, identity, { sessions });
+  if (!record(result) || result.processed !== sessions.length || !Array.isArray(result.accepted)) {
+    throw new SyncError("schema");
+  }
+}

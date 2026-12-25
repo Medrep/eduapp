@@ -60,3 +60,9 @@
 ### ADR-018 — Browser-local admin preview with passive wrapper (AMENDED)
 
 **Decision:** the separate admin origin uses its own fixed wrapper and opaque inner iframe. Validated preview bytes and expiry are held in temporary admin IndexedDB, with eligibility rechecked before mounting and after suspension. Close and expiry remove the frame and bytes. The worker may cache the fixed public wrapper. It serves no preview bytes, credentials or authenticated responses. G1 requires technical preview proof. G4 retains server validation, the authorized older-version download and full admin integration. [Approval provenance](#adr-004--passive-pwa-wrapper-and-opaque-lesson-iframe-amended)
+
+### ADR-LA-01 — First-party paired-device lesson visits (Learning Analytics v1.0)
+
+Control Tower Phase B authorizes a narrow exception to SEC-08. Only the trusted Child shell records the opening time, stable lesson and installed version, cumulative visible milliseconds and closure flag under a random visit UUID. Existing authenticated device and family supply attribution. Only the existing owner can see these private statistics. Shared devices cannot distinguish learners. No child accounts, new personal identifiers, third-party services, fingerprints, interaction or attention monitoring, progress, quiz data or lesson communication. ADR-004, ADR-009 and ADR-015 remain in effect.
+
+Choose an independent, bounded IndexedDB queue to avoid a core schema upgrade that would break older shells. One cumulative row per visit avoids replay inflation and event histories. Visibility and session timing are approximate client claims. Missing data under storage pressure, abrupt shutdown or loss of authorization is preferable to blocking access to learning. No automated server retention job.

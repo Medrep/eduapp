@@ -381,3 +381,31 @@ html:has(.admin-preview), body:has(.admin-preview) { overflow: hidden; }
   .admin progress:indeterminate { appearance: none; background: var(--primary-soft); }
   .admin progress::-webkit-progress-value { animation: none; }
 }
+
+.usage-filters, .usage-summary, .usage-panels { display: grid; gap: 14px; margin-block: 18px; grid-template-columns: repeat(auto-fit,minmax(min(100%,165px),1fr)); }
+.usage-filters select { inline-size: 100%; font-weight: 400; }
+.usage-summary > div { background: var(--primary-soft); padding: 16px; border-radius: 12px; }
+.usage-summary dd { margin: 6px 0 0; font-size: 1.25rem; font-weight: 700; }
+.usage-panels { grid-template-columns: repeat(auto-fit,minmax(min(100%,360px),1fr)); align-items: start; }
+.usage-bars { padding: 0; margin: 12px 0 0; max-height: 28rem; overflow: auto; }
+.usage-bars li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px; margin: 12px 0; font-size: .875rem; }
+.usage-bars progress { grid-column: 1/-1; inline-size: 100%; block-size: 8px; accent-color: var(--primary); }
+.session-list { padding-inline-start: 24px; }
+.session-list li { padding-block: 12px; border-bottom: 1px solid var(--line); }
+.lesson-cell-action button { display: flex; padding-inline: 5px; width: 100%; }
+@media (min-width: 1024px) {
+  .lesson-table thead th:nth-child(n) { inline-size: 11%; }
+  .lesson-table thead th:first-child { inline-size: 17%; }
+  .lesson-table thead th:nth-child(3) { inline-size: 6%; }
+  .lesson-table :where(th, td) { padding-inline: 5px; overflow-wrap: anywhere; }
+  .lesson-table thead th:last-child { inline-size: 11%; }
+  .lesson-cell-action button { min-inline-size: 0; }
+}
+@media (max-width: 1023px) {
+  .admin-tabs { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .usage-time, .usage-views { grid-column: 1/-1; }
+  .lesson-cell-action { grid-column: 1/-1; display: flex; justify-self: stretch; gap: 8px; }
+}
+@media (max-width: 490px) {
+  .admin-tabs { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}

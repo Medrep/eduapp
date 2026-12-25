@@ -15,7 +15,7 @@
     "preview:admin": "pnpm --filter @moja-nauka/admin preview",
     "lint": "eslint .",
     "typecheck": "tsc --project tsconfig.json",
-    "test:unit": "node --test packages/content-lint/src/lesson-byte-length.test.ts packages/contracts/src/*.test.ts apps/admin/src/upload-recovery.test.ts",
+    "test:unit": "node --test packages/content-lint/src/lesson-byte-length.test.ts packages/contracts/src/*.test.ts apps/admin/src/upload-recovery.test.ts apps/child/src/visit-clock.test.ts",
     "test:admin-upload-recovery": "node --test supabase/tests/admin-upload-recovery.test.mjs",
     "test:browser": "playwright test",
     "build": "pnpm --recursive --if-present run build",

@@ -6,7 +6,7 @@ declare
   table_name text;
   app_tables text[] := array[
     'admin_users', 'families', 'subjects', 'lessons', 'lesson_families',
-    'lesson_versions', 'pending_uploads', 'devices', 'pairing_codes', 'catalog_revision'
+    'lesson_versions', 'pending_uploads', 'devices', 'pairing_codes', 'catalog_revision', 'lesson_sessions'
   ];
   app_role text;
   protected_table regclass;
@@ -53,7 +53,7 @@ begin
 end
 $audit$;
 
-select 'RLS and denied direct grants verified on 10 application tables' as observed;
+select 'RLS and denied direct grants verified on 11 application tables' as observed;
 select id, public, file_size_limit from storage.buckets where id in ('lesson-staging', 'lesson-bundles') order by id;
 select 'Seed subjects present' as observed, count(*) as count
 from public.subjects where slug in ('przyroda', 'matematyka', 'jezyk-polski', 'historia', 'inne');

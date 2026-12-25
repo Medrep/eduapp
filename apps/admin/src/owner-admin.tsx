@@ -1,3 +1,4 @@
+import { Activity } from "./activity.tsx";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { type AdminLesson, type AdminSubject, type Device, type Family } from "../../../packages/contracts/src/admin.ts";
 import { observeWorker } from "../../../scripts/register-proof-worker.ts";
@@ -9,7 +10,7 @@ import { Brand, Icon, useConfirmation } from "./admin-ui.tsx";
 import { LessonLibrary } from "./lesson-library.tsx";
 import { maintainPreviewExpiry } from "./preview-store.ts";
 
-type View = "lessons" | "subjects" | "families";
+type View = "lessons" | "subjects" | "families" | "activity";
 type Selection = "new" | `id:${string}`;
 
 function upsert<T extends { id: string }>(rows: T[], row: T) {
@@ -215,10 +216,12 @@ function Dashboard({ session, previewReady, onLogout, onDenied }: {
   const onSubject = (subject: AdminSubject) => setSubjects(current => upsert(current, subject));
   const subject = subjects.find(item => selection === `id:${item.id}`);
   const lesson = lessons.find(item => selection === `id:${item.id}`);
+  const usage = { api, subjects, lessons, families, devices, reportError };
   const tabs = [
     { name: "lessons", icon: "book", label: "Lekcje" },
     { name: "subjects", icon: "grid", label: "Przedmioty" },
     { name: "families", icon: "users", label: "Rodziny i urządzenia", short: "Rodziny" },
+    { name: "activity", icon: "chart", label: "Aktywność" },
   ] as const;
 
   return <main className="admin admin-workspace">
@@ -248,9 +251,10 @@ function Dashboard({ session, previewReady, onLogout, onDenied }: {
       {error && <p className="notice error" role="alert">{error}</p>}
       {status && <p className="notice success" role="status">{status}</p>}
 
+      {loaded && view === "activity" && <Activity {...usage} />}
       {loaded && view === "lessons" && <>
         <div hidden={selection !== undefined}>
-          <LessonLibrary lessons={lessons} subjects={subjects} families={families} busy={busy} visible={!selection}
+          <LessonLibrary {...usage} busy={busy} visible={!selection}
             create={() => setSelection("new")} edit={id => setSelection(`id:${id}`)} />
         </div>
         {lesson && <LessonEditor key={lesson.id} api={api} lesson={lesson}

@@ -1,5 +1,5 @@
 import {
-  createFamily, createLesson, createSubject, editLesson, editSubject, empty, lessonQuery,
+  createFamily, createLesson, createSubject, editLesson, editSubject, empty, historyQuery, lessonQuery, usageQuery,
   publish, unpublish, uuid,
 } from "../_shared/contracts.ts";
 import { codeHash, randomPairingCode } from "../_shared/credentials.ts";
@@ -101,6 +101,19 @@ Deno.serve(gateway("admin", async (request, path, query, _peer, trace) => {
   const owner = await requireOwner(request);
   const method = request.method;
   const [resource, rawId, action, rawVersion, operation, extra] = path.split("/");
+  if (resource === "analytics" && method === "GET") {
+    if (path === "analytics/summary" || path === "analytics/activity") {
+      const filters = validated(usageQuery, queryValues(query));
+      return data(await rpc("mn_usage_report", { ...owner, p_kind: rawId,
+        p_filters: { period: rawId === "activity" ? "7" : "all", ...filters } }));
+    }
+    if (rawId === "lessons" && rawVersion === undefined) {
+      const filters = validated(historyQuery, queryValues(query));
+      return data(await rpc("mn_usage_report", { ...owner, p_kind: "lesson",
+        p_filters: { ...filters, lessonId: validated(uuid, action) } }));
+    }
+    throw new ApiError(404);
+  }
   if (extra !== undefined || (query.size && !(method === "GET" && path === "lessons"))) throw new ApiError(400);
 
   if (resource === "subjects") {

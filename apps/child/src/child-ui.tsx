@@ -135,6 +135,8 @@ export function Settings({ reset, storage, library, online, offlineShell, count,
     </section>
     <section className="child-card settings-section">
       <h2>To urządzenie</h2>
+      <p>Opiekun w panelu widzi, które lekcje otwierasz na tym urządzeniu, kiedy i jak długo są widoczne.
+        Nie zapisujemy Twoich odpowiedzi ani wyników. Dane z trybu offline wysyłamy po połączeniu z internetem.</p>
       {library?.device && <>
         <p>Nazwa urządzenia: {library.device.label ?? "Mój tablet"}</p>
         <p>Identyfikator urządzenia: {library.device.deviceId.slice(0, 8)}</p>

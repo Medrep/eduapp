@@ -1,3 +1,4 @@
+import { discardUsage } from "./usage.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pairingCodePattern, sameIntegrity } from "../../../packages/contracts/src/device.ts";
 import { pairingEpoch, readLibrary, resetChildData, storeIdentity } from "./catalog-store.ts";
@@ -217,7 +218,9 @@ export function useLibrary() {
     setError(undefined);
     ++revision.current;
     try {
+      const previous = current.current?.device?.generation;
       await resetChildData();
+      discardUsage(previous);
       everPaired.current = false;
       changed();
       await refresh();

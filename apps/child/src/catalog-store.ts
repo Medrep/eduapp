@@ -364,3 +364,12 @@ export function viewerStillAuthorized(leaseId: string) {
       lease.familyId === identity.familyId && catalog?.lessons.some(item => item.id === lease.lessonId));
   });
 }
+
+// No sync sequence change or catalog work for independent usage submissions.
+export async function currentPairing() {
+  const db = await openChildDatabase();
+  try {
+    const identity: unknown = await get(db.transaction("identity").objectStore("identity").get("identity"));
+    return isIdentity(identity) ? identity : undefined;
+  } finally { db.close(); }
+}
